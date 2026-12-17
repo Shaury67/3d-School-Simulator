@@ -3,17 +3,7 @@ import { type Landmark, type Blocker } from './world';
 import type { Mission } from './progression';
 
 export type Stop = { at: Vector3; label: string; verb: string };
-export type TaskType = 'prank_rig' | 'lockpick' | 'craft_task' | 'stealth_sneak' | 'shot' | 'race' | 'chase';
 export type PrankFx = 'confetti' | 'bubbles' | 'stink' | 'paint' | 'sparks' | 'bell';
-export type TaskMeta = {
-  type: TaskType;
-  prompt: string;
-  hits: number;
-  speed: number;
-  fx: PrankFx;
-  risk: boolean;
-};
-
 const stop = (x: number, z: number, label: string, verb = 'Pick up', y = 0.15): Stop => ({
   at: new Vector3(x, y, z),
   label,
@@ -37,116 +27,22 @@ const pickups: Record<number, Stop> = {
   37: stop(-24, -12, 'Streamer cannon'),
   40: stop(20.6, -19.6, 'Stair sticker', 'Pick up', 4.34),
   43: stop(2, 28, 'Lunchbox'),
+  56: stop(-24, -65, 'Glow paint'),
+  58: stop(0, -68, 'Backstage keycard'),
+  60: stop(12, -65, 'Rainbow prism'),
   47: stop(12, -10, 'School pennant'),
 };
 
 export const isShot = (id: number) => id === 6 || id === 39;
 export const isRace = (id: number) => [18, 23, 31, 44].includes(id);
 
-export function missionTaskType(m: Mission): TaskType {
-  if (isShot(m.id)) return 'shot';
-  if (isRace(m.id)) return 'race';
-  if (m.kind === 'chase') return 'chase';
-  if (m.kind === 'reach') return 'stealth_sneak';
-  if (m.kind === 'prank') return 'prank_rig';
-  if (m.kind === 'secret') return 'lockpick';
-  return 'craft_task';
-}
-
-export function taskMeta(m: Mission): TaskMeta {
-  const type = missionTaskType(m);
-  if (type === 'prank_rig') {
-    const fxMap: Record<number, PrankFx> = {
-      4: 'paint',
-      5: 'bubbles',
-      10: 'sparks',
-      12: 'confetti',
-      14: 'paint',
-      16: 'stink',
-      20: 'confetti',
-      21: 'confetti',
-      25: 'stink',
-      28: 'paint',
-      29: 'stink',
-      33: 'paint',
-      34: 'bubbles',
-      37: 'confetti',
-      45: 'paint',
-    };
-    const promptMap: Record<number, string> = {
-      4: 'REWRITE THE MENU!',
-      5: 'POUR BUBBLE SOAP!',
-      10: 'HACK THE MONITORS!',
-      12: 'RIG CONFETTI TRAP!',
-      14: 'DRAW MUSTACHE!',
-      16: 'SWAP RUBBER CHALK!',
-      20: 'CROWN THE GNOME!',
-      21: 'LAUNCH PAPER STORM!',
-      25: 'SWAP THE CLIPBOARD!',
-      28: 'FAKE SNOW FORECAST!',
-      29: 'PLANT WHOOPEE CUSHION!',
-      33: 'SLAP MASCOT STICKER!',
-      34: 'CRANK SPRINKLER VALVE!',
-      37: 'LOAD STREAMER CANNON!',
-      45: 'STICKER-BOMB BOARD!',
-    };
-    return {
-      type,
-      prompt: promptMap[m.id] ?? 'RIG THE PRANK!',
-      hits: 3,
-      speed: 3.35 + (m.id % 4) * 0.28,
-      fx: fxMap[m.id] ?? 'confetti',
-      risk: true,
-    };
-  }
-  if (type === 'lockpick') {
-    return {
-      type,
-      prompt: m.id === 2 ? 'CRACK LOCKER DIAL!' : m.id === 50 ? 'UNLOCK CHAOS VAULT!' : 'CRACK SECRET LOCK!',
-      hits: 3,
-      speed: 3.5 + (m.id % 3) * 0.35,
-      fx: 'sparks',
-      risk: m.id >= 20,
-    };
-  }
-  if (type === 'craft_task') {
-    const prompts: Record<number, string> = {
-      1: 'HIGH-FIVE ON BEAT!',
-      3: 'SLIP NOTEBOOK ON PILE!',
-      7: 'CHARGE ROCKET KICK!',
-      9: 'MIX FIZZING BEAKER!',
-      11: 'RING EARLY RECESS!',
-      13: 'STAMP HALL PASS!',
-      17: 'STASH BOOKMARK!',
-      22: 'STACK TRAY TOWER!',
-      24: 'DUST THE ERASER!',
-      26: 'JAM BIKE BELL SOLO!',
-      32: 'PUMP UP THE CROWD!',
-      35: 'TRIGGER FOAM VOLCANO!',
-      36: 'HIT THE SYNTH BEATS!',
-      40: 'TAG THE STAIR LANDING!',
-      43: 'DELIVER LUNCHBOX!',
-      47: 'HOIST THE PENNANT!',
-      48: 'LAND THE PUNCHLINE!',
-      49: 'SMASH DISMISSAL BELL!',
-    };
-    return {
-      type,
-      prompt: prompts[m.id] ?? 'COMPLETE THE TASK!',
-      hits: m.id === 1 ? 2 : 3,
-      speed: 3.0 + (m.id % 3) * 0.25,
-      fx: m.id === 11 || m.id === 49 ? 'bell' : m.id === 35 ? 'bubbles' : 'confetti',
-      risk: false,
-    };
-  }
-  return {
-    type,
-    prompt: type === 'stealth_sneak' ? 'CROUCH & STAY HIDDEN!' : 'GO!',
-    hits: 1,
-    speed: 3.5,
-    fx: 'confetti',
-    risk: type === 'stealth_sneak',
-  };
+export function effect(m: Mission): PrankFx {
+  if (m.kind === 'secret' || [10, 54, 55, 59].includes(m.id)) return 'sparks';
+  if ([5, 9, 34, 35, 56, 60].includes(m.id)) return 'bubbles';
+  if ([4, 14, 28, 33, 45, 51].includes(m.id)) return 'paint';
+  if ([16, 25, 29].includes(m.id)) return 'stink';
+  if ([11, 26, 36, 49, 52].includes(m.id)) return 'bell';
+  return 'confetti';
 }
 
 export function itinerary(m: Mission, places: Landmark[]): Stop[] {
@@ -207,23 +103,32 @@ export function itinerary(m: Mission, places: Landmark[]): Stop[] {
   return [goal];
 }
 
-export function aimValue(seconds: number) {
-  return 0.5 - 0.5 * Math.cos(seconds * 4.1);
+// Screen-space swipes, independent of physical pixel density.
+export function flick(dx: number, up: number, height: number, hoop: boolean, boost = false) {
+  const slope = dx / Math.max(1, up);
+  const power = up / Math.max(1, height);
+  const enough = power >= (boost ? 0.12 : 0.16);
+  const error = hoop ? Math.abs(slope) : Math.abs(Math.abs(slope) - 0.52);
+  return {
+    scored: enough && error <= (hoop ? 0.2 : 0.26) + (boost ? 0.09 : 0),
+    slope: Math.max(-1, Math.min(1, slope)),
+    enough,
+  };
 }
-export const onTarget = (value: number, boost = false) => Math.abs(value - 0.5) <= (boost ? 0.24 : 0.16);
 
 const width = 117,
-  size = width * 155;
-const index = (x: number, z: number) => (Math.round(z) + 57) * width + Math.round(x) + 58;
-const fromIndex = (i: number) => new Vector3((i % width) - 58, 0.15, Math.floor(i / width) - 57);
+  size = width * 191;
+const index = (x: number, z: number) => (Math.round(z) + 93) * width + Math.round(x) + 58;
+const fromIndex = (i: number) => new Vector3((i % width) - 58, 0.15, Math.floor(i / width) - 93);
 
 export function campusGuide(blocks: Blocker[]) {
+  const steps = [1, -1, width, -width];
   const cells = new Uint8Array(size);
   for (const b of blocks) {
     if ((b.bottom ?? 0) > 2.4) continue;
     const left = Math.max(-58, Math.ceil(b.x - b.width / 2 - 0.49)),
       right = Math.min(58, Math.floor(b.x + b.width / 2 + 0.49));
-    const back = Math.max(-57, Math.ceil(b.z - b.depth / 2 - 0.49)),
+    const back = Math.max(-93, Math.ceil(b.z - b.depth / 2 - 0.49)),
       front = Math.min(97, Math.floor(b.z + b.depth / 2 + 0.49));
     for (let z = back; z <= front; z++) for (let x = left; x <= right; x++) cells[index(x, z)] = 1;
   }
@@ -237,8 +142,8 @@ export function campusGuide(blocks: Blocker[]) {
       if ((wall.bottom ?? 0) > 2.4) continue;
       const tx = (wall.x - a.x) / dx,
         tz = (wall.z - a.z) / dz;
-      const rx = (wall.width / 2 + 0.428) / Math.abs(dx),
-        rz = (wall.depth / 2 + 0.428) / Math.abs(dz);
+      const rx = (wall.width / 2 + 0.435) / Math.abs(dx),
+        rz = (wall.depth / 2 + 0.435) / Math.abs(dz);
       if (Math.max(0, tx - rx, tz - rz) < Math.min(1, tx + rx, tz + rz)) return false;
     }
     return true;
@@ -246,13 +151,14 @@ export function campusGuide(blocks: Blocker[]) {
 
   return function guide(a: Vector3, b: Vector3) {
     const onStairs = Math.abs(a.x - 20.65) < 1.85 && a.z <= -8.5 && a.z >= -18.55;
+    const upper = a.y > 3 && a.x >= 15 && a.x <= 25 && a.z <= -18.48 && a.z >= -34;
     if (b.y > 3) {
       if (onStairs) return new Vector3(20.65, 4.34, -19.3);
-      if (a.y < 3) {
+      if (!upper) {
         if (Math.abs(a.x - 20.65) < 1.1 && a.z > -8.5 && a.z < -6.2) return new Vector3(20.65, 4.34, -19.3);
         b = new Vector3(20.65, 0.15, -7.5);
       }
-    } else if (onStairs || a.y > 3) {
+    } else if (onStairs || upper) {
       if (!onStairs && a.z < -18.55 && Math.abs(a.x - 20.65) > 1.05) return new Vector3(20.65, 4.34, -19.4);
       return new Vector3(20.65, 0.15, -7);
     }
@@ -274,7 +180,7 @@ export function campusGuide(blocks: Blocker[]) {
         closest = here;
       }
       if (here === end) break;
-      for (const step of [1, -1, width, -width]) {
+      for (const step of steps) {
         const next = here + step;
         if (
           next < 0 ||

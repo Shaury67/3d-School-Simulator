@@ -63,7 +63,7 @@ function makeChalkboard(scene: T.Scene, roomIndex: number, x: number, y: number,
     ['CODE CLUB · LEVEL UP!', 'DO NOT HACK THE PC'],
     ['H2O + FIZZ = BOOM!', 'WEAR SAFETY GOGGLES'],
     ['TEACHERS ONLY!', 'STAFF COFFEE BREAK'],
-  ][roomIndex] ?? ['WILLOW CREEK HIGH', 'HAVE FUN!'];
+  ][roomIndex] ?? ['SCHOOL SIMULATOR 3D', 'HAVE FUN!'];
   ctx.fillText(lines[0]!, 256, 84);
   ctx.fillStyle = '#ffe56b';
   ctx.font = 'bold 26px sans-serif';
@@ -126,10 +126,7 @@ function makeBouncePad(scene: T.Scene, x: number, z: number): BouncePad {
   );
   cushion.name = 'pad-top';
   cushion.position.y = 0.26;
-  const ring = new T.Mesh(
-    new T.TorusGeometry(0.62, 0.075, 8, 20),
-    new T.MeshBasicMaterial({ color: 0xffe44d }),
-  );
+  const ring = new T.Mesh(new T.TorusGeometry(0.62, 0.075, 8, 20), new T.MeshBasicMaterial({ color: 0xffe44d }));
   ring.rotation.x = Math.PI / 2;
   ring.position.y = 0.35;
   group.add(base, cushion, ring);
@@ -153,19 +150,22 @@ export function createSchoolWorld() {
   scene.add(ambient, sun);
 
   // Camera-centred sky. Reuse the day/night colours without extra light sources.
-  const skyDome = new T.Mesh(new T.SphereGeometry(235, 32, 16), new T.ShaderMaterial({
-    side: T.BackSide, depthWrite: false,
-    uniforms: {
-      horizon: { value: scene.fog.color },
-      zenith: { value: new T.Color(0x69c9ff) },
-    },
-    vertexShader: `
+  const skyDome = new T.Mesh(
+    new T.SphereGeometry(235, 32, 16),
+    new T.ShaderMaterial({
+      side: T.BackSide,
+      depthWrite: false,
+      uniforms: {
+        horizon: { value: scene.fog.color },
+        zenith: { value: new T.Color(0x69c9ff) },
+      },
+      vertexShader: `
       varying float elevation;
       void main() {
         elevation = normalize(position).y;
         gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
       }`,
-    fragmentShader: `
+      fragmentShader: `
       uniform vec3 horizon, zenith;
       varying float elevation;
       void main() {
@@ -173,7 +173,8 @@ export function createSchoolWorld() {
         gl_FragColor = vec4(mix(horizon, top, smoothstep(.01, .60, elevation)), 1.);
         #include <colorspace_fragment>
       }`,
-  }));
+    }),
+  );
   skyDome.renderOrder = 10;
   scene.add(skyDome);
 
@@ -214,7 +215,7 @@ export function createSchoolWorld() {
   for (let i = 0; i < 38; i++) {
     const a = i * 2.4;
     const x = Math.cos(a) * 87,
-      z = 20 + Math.sin(a) * 107;
+      z = 2 + Math.sin(a) * 130;
     sky.oval(x, 0, z, 15, 10 + (i % 8), 19, i % 3 === 0 ? 0x4ca183 : 0x56ae8c);
     sky.box(x * 0.93, 4.5, z * 0.93, 7, 13 + (i % 12), 8, i % 2 ? 0x99cbe8 : 0xb3e2ec);
   }
@@ -231,8 +232,11 @@ export function createSchoolWorld() {
     const angle = (i / 18) * Math.PI * 2;
     const dist = 42 + (i % 4) * 20;
     for (let j = -1; j <= 1; j++) {
-      puff.position.set(Math.cos(angle) * dist + j * 3.2, 22 + (i % 5) * 3.5 + (j === 0 ? 0.9 : 0),
-        12 + Math.sin(angle) * dist + j * 0.6);
+      puff.position.set(
+        Math.cos(angle) * dist + j * 3.2,
+        22 + (i % 5) * 3.5 + (j === 0 ? 0.9 : 0),
+        12 + Math.sin(angle) * dist + j * 0.6,
+      );
       puff.scale.set(j === 0 ? 4.4 : 3.1, j === 0 ? 2.5 : 1.7, 2.8);
       puff.updateMatrix();
       clouds.setMatrixAt(i * 3 + j + 1, puff.matrix);
@@ -250,16 +254,16 @@ export function createSchoolWorld() {
     box(5 * side, 0.106, 14, 0.3, 0.12, 92, cream);
     box(15 * side, 0.04, -11, 21, 0.126, 6, path);
     box(side * 34, 0.04, 7, 15, 0.09, 44, path);
-    for (let i = 0; i < 27; i++) {
-      const z = i * 5.9 - 57;
+    for (let i = 0; i < 33; i++) {
+      const z = i * 5.9 - 92;
       box(side * 59, 0.85, z, 0.32, 1.7, 5.9, brick);
       box(side * 59, 1.05, z, 0.66, 2.1, 0.66, cream);
     }
-    if (side === 1) for (const z of [-58, 98]) box(0, 0.8, z, 118, 1.6, 0.35, brick);
+    if (side === 1) for (const z of [-94, 98]) box(0, 0.8, z, 118, 1.6, 0.35, brick);
   }
 
   box(0, 0.06, -28, 50, 0.18, 25, 0xf8dfb1);
-  wall(0, -40.5, 50, 0.5, 5, cream);
+  for (const side of [-1, 1]) wall(side * 13.75, -40.5, 22.5, 0.5, 5, cream);
   for (const side of [-1, 1]) {
     wall(side * 25, -28, 0.46, 25, 5.5, brick);
     wall(side * 12, -15.5, 14, 0.55, 5, brick);
@@ -281,11 +285,11 @@ export function createSchoolWorld() {
     const ctx = glass.getContext('2d')!;
     const tint = ctx.createLinearGradient(0, 0, 0, 128);
     tint.addColorStop(0, '#2564af');
-    tint.addColorStop(.65, '#78cdf7');
+    tint.addColorStop(0.65, '#78cdf7');
     tint.addColorStop(1, '#bcecff');
     ctx.fillStyle = tint;
     ctx.fillRect(0, 0, 128, 128);
-    ctx.transform(1, 0, -.55, 1, 0, 0);
+    ctx.transform(1, 0, -0.55, 1, 0, 0);
     ctx.fillStyle = 'rgba(255,255,255,.43)';
     ctx.fillRect(65, 0, 15, 128);
     ctx.fillRect(86, 0, 5, 128);
@@ -339,7 +343,7 @@ export function createSchoolWorld() {
   for (const x of [-3.1, 0, 3.1]) windowAt(x, 7.25, -15);
   box(0, 9.06, -15.4, 10.7, 0.55, 1.43, cream);
   box(0, 9.45, -15.4, 11, 0.37, 1.66, trim);
-  sign(scene, 'Willow Creek High', 0, 4.67, -12.94, 9.2, 1.24);
+  sign(scene, 'School Simulator 3D', 0, 4.67, -12.94, 9.2, 1.24);
   solid(0, -15, 20, 4, 5.55, 4.12);
 
   box(0, 11.65, -17, 5.4, 4.5, 5.4, brick);
@@ -382,14 +386,18 @@ export function createSchoolWorld() {
   for (const [i, name] of rooms.entries()) {
     const x = (i - 2) * 9.5;
     const color = [0xde7254, 0x178775, 0x2580be, 0x815bb6, 0xcf8739][i]!;
-    wall(x, -34, 9.5, 0.36, 4.25, cream);
+    if (i !== 2) wall(x, -34, 9.5, 0.36, 4.25, cream);
+    else for (const side of [-1, 1]) wall(side * 3.5, -34, 2.5, 0.36, 4.25, cream);
     wall(x - 4.75, -28.4, 0.31, 11.2, 4.25, cream);
     box(x, 4.53, -28.4, 9.5, 0.55, 11.6, color);
     solid(x, -28.4, 9.5, 11.6, 4.82, 4.24);
-    box(x, 2.26, -33.76, 6.5, 2.44, 0.15, green);
-    makeChalkboard(scene, i, x, 2.26, -33.76);
+    if (i === 2) sign(scene, 'NORTH WING', 0, 3.65, -33.74, 5.8, 1.1, '#6637a5');
+    else {
+      box(x, 2.26, -33.76, 6.5, 2.44, 0.15, green);
+      makeChalkboard(scene, i, x, 2.26, -33.76);
+    }
     sign(scene, name, x, 3.77, -22.44, 5.6, 1.15);
-    mark(name, x, -25, 'building');
+    mark(name, x, -28.7, 'building');
     for (const side of [-1, 1]) {
       const dx = x + side * 2.48;
       if (i === 1) {
@@ -479,6 +487,142 @@ export function createSchoolWorld() {
       if (i !== 1 || side === 1) mark(name, x, z + 2, name === 'Secret Room' ? 'secret' : 'building');
     }
 
+  // A walk-through computer lab leads to a second academic wing and festival court.
+  box(0, 0.05, -47, 9, 0.17, 15, path);
+  box(0, 0.06, -62, 61, 0.18, 24, 0xffe4bb);
+  box(0, 0.14, -54, 60, 0.05, 6, 0x80c9d6);
+  for (const side of [-1, 1]) {
+    box(3.8 * side, 0.14, -46, 0.34, 0.04, 15, 0xe88641);
+    box(34 * side, 0.04, -43, 6, 0.12, 31, path);
+    box(19 * side, 0.04, -54, 36, 0.11, 6, path);
+    wall(30 * side, -65.5, 0.5, 17, 4.85, brick);
+    wall(16 * side, -50, 28, 0.42, 4.85, brick);
+    for (let j = 0; j < 6; j++) windowAt(side * (4.5 + 4.35 * j), 2.5, -49.76);
+    for (let j = 0; j < 3; j++) {
+      const x = side * (6 + j * 10);
+      box(x, 0.58, -47, 6, 1, 2, cream);
+      solid(x, -47, 6, 2, 1.1);
+      for (let k = -2; k <= 2; k++) oval(x + k, 1.25, -47, 0.86, 0.73, 0.85, k % 2 === 0 ? 0xfb829d : 0x4aba7c);
+    }
+  }
+  box(0, 4.96, -53.5, 61, 0.35, 8, trim);
+  solid(0, -53.5, 61, 8, 5.14, 4.78);
+  sign(scene, 'NORTH WING', 0, 4.52, -49.25, 8.2, 1.55, '#6d3ab2');
+
+  const clubs = ['Art Studio', 'Music Room', 'Class 8B', 'Robotics Lab', 'Planetarium'];
+  const themes = [0xff705c, 0x9562df, 0x1fa884, 0x2794df, 0x4543a3];
+  const boards = ['ART CLUB', 'DO   RE   MI', '8B  •  QUIZ CLUB', 'BOT WORKSHOP', 'SOLAR SYSTEM'];
+  for (const [i, club] of clubs.entries()) {
+    const x = (i - 2) * 12,
+      c = themes[i]!;
+    if (i > 0) wall(x - 6, -65.5, 0.34, 17, 4.85, cream);
+    wall(x, -74, 12, 0.45, 4.85, c);
+    box(x, 5.05, -65.5, 12, 0.48, 17.6, c);
+    solid(x, -65.5, 12, 17.6, 5.3, 4.81);
+    sign(scene, club, x, 3.87, -56.66, 6.4, 1.2, '#254275');
+    sign(scene, boards[i]!, x, 2.68, -73.69, 7.5, 2.24, i === 4 ? '#181852' : '#175461');
+    box(x, 0.154, -65.3, 3.5, 0.04, 15, c);
+    mark(club, x, -65, 'building');
+    // Architectural details are batched with the room instead of separate draw calls.
+    box(x, 4.77, -65.5, 11.7, 0.07, 16.55, 0xfff4de);
+    for (let row = 0; row < 8; row++) box(x, 0.158, -58 - row * 2, 11.8, 0.017, 0.035, 0xd8b587);
+    box(x, 1.46, -73.34, 7.8, 0.12, 0.45, 0xffc961);
+    for (let k = 0; k < 5; k++) box(x - 3 + k * 0.36, 1.56, -73.32, 0.22, 0.08, 0.08, themes[k]!);
+    for (const side of [-1, 1]) {
+      const wx = x + 5.77 * side;
+      box(wx, 0.85, -65.5, 0.11, 1.39, 16.6, c);
+      box(wx, 1.55, -65.5, 0.17, 0.12, 16.6, white);
+      box(wx, 4.48, -65.5, 0.22, 0.4, 16.6, trim);
+      box(x + side * 1.65, 0.186, -65.3, 0.058, 0.013, 15, 0xffd471);
+      box(x + side * 4.6, 1.12, -73.21, 1.3, 1.95, 0.91, trim);
+      for (let k = 0; k < 3; k++) {
+        box(x + side * 4.6, 0.55 + 0.56 * k, -72.72, 1.17, 0.49, 0.08, 0xfbb05e);
+        box(x + side * 4.6, 0.55 + 0.56 * k, -72.64, 0.4, 0.07, 0.08, trim);
+      }
+      cylinder(x + side * 4.6, 2.31, -73.2, 0.32, 0.52, 0xe98345);
+      for (let k = -1; k <= 1; k++)
+        oval(
+          x + side * 4.6 + k * 0.23,
+          2.76 + (k === 0 ? 0.32 : 0),
+          -73.2,
+          0.23,
+          0.52,
+          0.25,
+          k === 0 ? 0x95e14a : 0x36b478,
+        );
+      for (let k = 0; k < 3; k++) {
+        const z = -61 - k * 4;
+        box(x + side * 2.34, 4.64, z, 0.97, 0.22, 2.36, trim);
+        box(x + side * 2.34, 4.51, z, 0.78, 0.1, 2.16, 0xfffede);
+        box(wx - side * 0.11, 3.05, z, 0.12, 2.44, 3.08, trim);
+        box(wx - side * 0.19, 3.05, z, 0.05, 2.17, 2.84, 0x85deff);
+        box(wx - side * 0.24, 3.05, z, 0.1, 2.27, 0.1, white);
+        box(wx - side * 0.24, 3.18, z, 0.1, 0.1, 2.91, white);
+        box(wx - side * 0.3, 1.92, z, 0.46, 0.13, 3.13, white);
+      }
+    }
+
+    for (const side of [-1, 1]) {
+      wall(x + side * 4.05, -57, 3.9, 0.3, 4.85, c);
+      for (let j = 0; j < 3; j++) {
+        const dx = x + side * 3.82,
+          z = -61 - 4 * j;
+        const hue = themes[(i + j + (side > 0 ? 1 : 3)) % 5]!;
+        box(dx, 1, z, 2.85, 0.2, 1.55, 0x965837);
+        solid(dx, z, 2.85, 1.55, 1.12);
+        for (const f of [-1, 1]) box(dx + f * 1.14, 0.54, z, 0.22, 1, 1.24, trim);
+        if (i === 0) {
+          box(dx, 2.06, z, 2.13, 1.9, 0.18, cream);
+          for (let k = -1; k <= 1; k++)
+            oval(dx + 0.53 * k, 2.1 + 0.3 * k, z + 0.11, 0.42, 0.43, 0.1, themes[j + k + 1]!);
+        } else if (i === 1) {
+          box(dx, 1.3, z, 2.72, 0.4, 1.25, trim);
+          for (let k = 0; k < 8; k++) {
+            box(dx + (k - 3.5) * 0.32, 1.49, z, 0.3, 0.15, 1, cream);
+            if (![2, 6, 7].includes(k)) box(dx + (k - 3) * 0.32, 1.62, z - 0.2, 0.13, 0.15, 0.58, 0x202641);
+          }
+        } else if (i === 2) {
+          box(dx, 1.16, z, 1, 0.1, 0.76, hue);
+          box(dx, 1.27, z, 0.91, 0.12, 0.7, white);
+          box(dx, 1.35, z, 0.95, 0.045, 0.71, hue);
+          cylinder(dx + side * 0.87, 1.33, z, 0.16, 0.52, 0xf5992e);
+          for (let n = -1; n <= 1; n++)
+            cylinder(dx + side * 0.87 + n * 0.084, 1.7, z, 0.033, 0.44 + 0.07 * n, themes[n + 2]!);
+          box(dx, 0.66, z + 1.2, 1.32, 0.22, 0.9, c);
+          box(dx, 1.12, z + 1.57, 1.32, 1, 0.16, c);
+          for (const f of [-1, 1]) box(dx + f * 0.51, 0.41, z + 1.2, 0.1, 0.58, 0.76, trim);
+          solid(dx, z + 1.2, 1.32, 0.9, 1.65);
+        } else if (i === 3) {
+          box(dx, 1.5, z, 1.12, 0.79, 0.9, hue);
+          box(dx, 2.2, z, 1.5, 0.86, 0.96, trim);
+          for (const f of [-1, 1]) oval(dx + f * 0.33, 2.2, z + 0.49, 0.145, 0.19, 0.06, 0x69fff6);
+          cylinder(dx, 2.82, z, 0.05, 0.4, trim);
+          oval(dx, 3.03, z, 0.14, 0.14, 0.14, hue);
+        } else {
+          cylinder(dx, 1.51, z, 0.08, 0.92, trim);
+          oval(dx, 2.12, z, 0.72, 0.72, 0.72, hue);
+          oval(dx, 2.15, z, 1.1, 0.06, 1.1, 0xffdd7b);
+          for (let k = 0; k < 5; k++)
+            oval(dx + (k - 2) * 0.63, 4.54, z + Math.cos(k * 3), 0.085, 0.085, 0.085, cream);
+        }
+      }
+    }
+  }
+  box(0, 0.036, -81, 63, 0.13, 11, path);
+  cylinder(0, 0.32, -82, 3.28, 0.61, cream);
+  cylinder(0, 0.64, -82, 2.92, 0.12, 0x56cefb);
+  solid(0, -82, 6.4, 6.4, 1.2);
+  for (let i = -3; i <= 3; i++)
+    cylinder(i * 0.62, 1.07, -82, 0.24, 3.45 - Math.abs(i) * 0.51, themes[Math.abs(i)]!);
+  mark('Festival Court', 0, -76.8);
+  for (const side of [-1, 1])
+    for (let j = 0; j < 4; j++) {
+      const x = (8 + 6 * j) * side;
+      cylinder(x, 1.48, -81, 0.12, 3, trim);
+      cylinder(x, 3, -81, 2.12, 0.26, themes[j]!);
+      cylinder(x, 0.98, -81, 1.43, 0.19, cream);
+      solid(x, -81, 2.86, 2.86, 1.1);
+    }
   box(-34, 0.15, 8, 15, 0.12, 7.5, 0x357eb6);
   box(-34, 0.23, 8, 0.1, 0.02, 7.3, white);
   const rimGeo = new T.TorusGeometry(0.52, 0.065, 6, 20);
@@ -509,8 +653,7 @@ export function createSchoolWorld() {
   mark('Football Ground', 0, 72);
   mark('Parking Area', 0, 27);
   const coneGeo = new T.ConeGeometry(0.36, 0.96, 9);
-  for (let i = 0; i < 6; i++)
-    s.piece(coneGeo, 0xfc7428, -12 + i * 4.8, 0.61, 27 + (i % 2 ? 1 : -1), 1, 1, 1);
+  for (let i = 0; i < 6; i++) s.piece(coneGeo, 0xfc7428, -12 + i * 4.8, 0.61, 27 + (i % 2 ? 1 : -1), 1, 1, 1);
   coneGeo.dispose();
 
   cylinder(0, 0.47, 43, 3.5, 0.78, cream);
@@ -599,7 +742,7 @@ export function createSchoolWorld() {
         box(x, h, z - (h > 0.9 ? 0.32 : 0), 3, 0.21, h > 0.9 ? 0.17 : 0.8, 0xb86737);
       solid(x, z, 3, 0.84, 1.53);
     }
-    for (let i = -4; i <= 4; i++) tree(i * 11, side < 0 ? -50 : 93, 1.35, i % 3 === 0);
+    for (let i = -4; i <= 4; i++) tree(i * 11, side < 0 ? -88 : 93, 1.35, i % 3 === 0);
   }
   s.bake(scene);
 
@@ -653,6 +796,53 @@ export function createSchoolWorld() {
     { name: 'Courtyard Bush', position: point(6.4, 15.0) },
   ];
 
+  // These decorations are restored from mission IDs when loading a save.
+  const rewardSigns: Record<number, [string, number, number, number, number, number, string]> = {
+    4: ['FREE PIZZA DAY!', -34, 2.7, -28.15, 8, 2.4, '#ca3939'],
+    10: ['FROG DANCE CLUB', 0, 3.6, -27, 5.4, 1.08, '#007864'],
+    12: ['CONFETTI ZONE', -19, 3.77, -30, 5.4, 0.92, '#8941aa'],
+    14: ['MOUSTACHE CLUB', 19, 2.22, -33.4, 6.4, 2.38, '#953761'],
+    28: ['SNOW DAY ALL WEEK!', 0, 4, -13.45, 7.7, 1.35, '#2550aa'],
+    51: ['ART SHOW OPEN', -24, 2.68, -73.62, 7.5, 2.24, '#a54163'],
+    54: ['ROBOT DISCO', 12, 2.68, -73.62, 7.5, 2.24, '#8c389a'],
+    56: ['GLOW MOON', 24, 2.68, -73.62, 7.5, 2.24, '#3a458f'],
+    57: ['EXTRA RECESS!', 0, 2.68, -73.62, 7.5, 2.24, '#de6447'],
+  };
+  const showReward = (id: number) => {
+    const reward = rewardSigns[id];
+    if (reward) sign(scene, ...reward);
+    if (id === 5 || id === 34) waterRings.scale.set(1.16, 1.5, 1.16);
+    if (id === 60) {
+      const rainbow = new Shapes();
+      for (let k = 0; k < 5; k++)
+        for (let j = 0; j <= 20; j++) {
+          const radius = 4 + k * 0.42;
+          rainbow.oval(
+            Math.cos((j * Math.PI) / 20) * radius,
+            0.6 + Math.sin((j * Math.PI) / 20) * radius,
+            -82,
+            0.48,
+            0.33,
+            0.22,
+            themes[k]!,
+          );
+        }
+      rainbow.bake(scene, false);
+    }
+  };
+
+  const wingWaypoints = [
+    point(-24, -54),
+    point(-12, -54),
+    point(0, -54),
+    point(0, -67),
+    point(0, -54),
+    point(12, -54),
+    point(24, -54),
+    point(12, -54),
+    point(0, -54),
+    point(-12, -54),
+  ];
   const npcWaypoints = [
     point(-1.5, -8.75),
     point(-17, -10),
@@ -668,9 +858,11 @@ export function createSchoolWorld() {
 
   return {
     scene,
+    showReward,
     landmarks,
     blockers,
     npcWaypoints,
+    wingWaypoints,
     sun,
     ambient,
     sunOrb,
@@ -699,7 +891,7 @@ export function floorHeight(p: T.Vector3) {
 
 export function resolveCollision(p: T.Vector3, blockers: Blocker[], r = 0.55) {
   p.x = T.MathUtils.clamp(p.x, -58, 58);
-  p.z = T.MathUtils.clamp(p.z, -57, 97);
+  p.z = T.MathUtils.clamp(p.z, -93, 97);
   for (const b of blockers) {
     if (p.y + (b.bottom && b.bottom > 3.7 ? 0.66 : 0) >= (b.top ?? 6) || p.y + 2.23 <= (b.bottom ?? 0)) continue;
     const dx = p.x - b.x,
@@ -718,6 +910,12 @@ const ray = new T.Ray(),
 export function clearance(origin: T.Vector3, dir: T.Vector3, distance: number, blocks: Blocker[]) {
   ray.set(origin, dir);
   for (const b of blocks) {
+    // Reject distant rectangles before testing the full 3D ray.
+    if (
+      Math.abs(origin.x - b.x) > b.width / 2 + distance + 0.3 ||
+      Math.abs(origin.z - b.z) > b.depth / 2 + distance + 0.3
+    )
+      continue;
     bounds.min.set(b.x - b.width / 2 - 0.09, (b.bottom ?? 0) - 0.09, b.z - b.depth / 2 - 0.09);
     bounds.max.set(b.x + b.width / 2 + 0.09, (b.top ?? 6) + 0.09, b.z + b.depth / 2 + 0.09);
     if (ray.intersectBox(bounds, hit)) distance = Math.min(distance, hit.distanceTo(origin) - 0.16);

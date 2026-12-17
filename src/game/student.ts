@@ -134,6 +134,22 @@ export function createStudent(outfit: number, scale = 1, variant = 0) {
   return actor;
 }
 
+// Cache the joint lookup once for each actor to avoid walking the scene tree during every pose.
+function joints(actor: T.Group) {
+  const body = actor.children[0]!;
+  return {
+    body,
+    board: actor.getObjectByName('skateboard'),
+    dizzy: actor.getObjectByName('dizzy'),
+    limbs: [-1, 1].map((side) => ({
+      side,
+      arm: body.getObjectByName('arm' + side)!,
+      leg: body.getObjectByName('leg' + side)!,
+    })),
+  };
+}
+const skeletons = new WeakMap<T.Group, ReturnType<typeof joints>>();
+
 export function pose(
   actor: T.Group,
   phase: number,
@@ -142,16 +158,19 @@ export function pose(
   wave = 0,
   options?: { skating?: boolean; stunned?: number; crouching?: boolean; idleTime?: number },
 ) {
-  const body = actor.children[0]!;
+  let rig = skeletons.get(actor);
+  if (!rig) {
+    rig = joints(actor);
+    skeletons.set(actor, rig);
+  }
+  const { body, board, dizzy, limbs } = rig;
   const skating = options?.skating ?? false;
   const stunned = options?.stunned ?? 0;
   const crouching = options?.crouching ?? false;
   const idleTime = options?.idleTime ?? 0;
 
-  const board = actor.getObjectByName('skateboard');
   if (board) board.visible = skating;
 
-  const dizzy = actor.getObjectByName('dizzy');
   if (dizzy) {
     dizzy.visible = stunned > 0;
     if (stunned > 0) dizzy.rotation.y = stunned * 5.2;
@@ -159,16 +178,16 @@ export function pose(
 
   const swing = Math.sin(phase) * stride;
   const breathe = stride < 0.08 && !air ? Math.sin(idleTime * 2.8) * 0.018 : 0;
-  body.position.y = (skating ? 0.18 : 0) + Math.abs(Math.cos(phase)) * (skating ? 0.018 : 0.068) * stride + breathe;
+  body.position.y =
+    (skating ? 0.18 : 0) + Math.abs(Math.cos(phase)) * (skating ? 0.018 : 0.068) * stride + breathe;
   body.rotation.x = crouching ? 0.24 : skating ? 0.06 : stride * 0.095;
   body.rotation.z = stunned > 0 ? Math.sin(stunned * 15) * 0.14 : skating ? Math.sin(phase * 0.5) * 0.06 : 0;
 
-  for (const side of [-1, 1]) {
-    const arm = body.getObjectByName('arm' + side)!;
-    const leg = body.getObjectByName('leg' + side)!;
+  for (const { side, arm, leg } of limbs) {
     if (skating) {
       arm.rotation.x = air ? -0.9 : side * 0.22;
-      arm.rotation.z = side * (air ? 0.95 : 0.42) + (side === 1 && wave > 0 ? 2.1 + 0.35 * Math.sin(wave * 19) : 0);
+      arm.rotation.z =
+        side * (air ? 0.95 : 0.42) + (side === 1 && wave > 0 ? 2.1 + 0.35 * Math.sin(wave * 19) : 0);
       leg.rotation.x = side * 0.18;
     } else if (stunned > 0) {
       arm.rotation.x = -0.6 + Math.sin(stunned * 14 + side) * 0.4;
@@ -176,7 +195,8 @@ export function pose(
       leg.rotation.x = 0;
     } else {
       arm.rotation.x = air ? -0.88 : crouching ? -0.35 + side * swing * 0.45 : side * swing * 0.72;
-      arm.rotation.z = side * (air ? 0.88 : 0.13) + (side === 1 && wave > 0 ? 2.4 + 0.35 * Math.sin(wave * 19) : 0);
+      arm.rotation.z =
+        side * (air ? 0.88 : 0.13) + (side === 1 && wave > 0 ? 2.4 + 0.35 * Math.sin(wave * 19) : 0);
       leg.rotation.x = air ? side * 0.65 : -side * swing * (crouching ? 0.55 : 0.82);
     }
   }

@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { App } from '@capacitor/app';
 import {
+  campaign,
   gear,
   buyGear,
   levelFromXp,
@@ -20,19 +21,11 @@ import {
   floorHeight,
   type SchoolWorld,
 } from './game/world';
+import { mountChallenge } from './game/challenges';
+import { FrameBudget, qualityIndex, presets, pixelRatio } from './game/graphics';
+import { paint } from './game/geometry';
 import { pose } from './game/student';
-import {
-  campusGuide,
-  itinerary,
-  aimValue,
-  onTarget,
-  isShot,
-  isRace,
-  taskMeta,
-  type PrankFx,
-  type Stop,
-  type TaskMeta,
-} from './game/activities';
+import { campusGuide, itinerary, flick, isShot, isRace, effect, type PrankFx, type Stop } from './game/activities';
 import '@fontsource/lilita-one/latin-400.css';
 import '@fontsource/nunito-sans/latin-800.css';
 import './style.css';
@@ -55,15 +48,10 @@ type PaperPlane = {
   life: number;
 };
 
-type ActiveTask = {
-  mission: Mission;
-  meta: TaskMeta;
-  clock: number;
-  hits: number;
-  targetCenter: number;
-};
-
-type MissionFilter = 'all' | 'mischief' | 'sports' | 'secret';
+type MissionFilter = 'all' | 'indoor' | 'mischief' | 'sports' | 'secret';
+let endPuzzle: (() => void) | undefined;
+let swipe: { x: number; y: number; id: number } | null = null;
+let stepDistance = 0;
 
 const gameRoot = document.querySelector<HTMLDivElement>('#game')!;
 const overlay = document.querySelector<HTMLDivElement>('#overlay')!;
@@ -93,7 +81,7 @@ const player = {
 };
 
 let activeMission: Mission | null = null;
-let activeTask: ActiveTask | null = null;
+
 let missionFilter: MissionFilter = 'all';
 let menuOpen = true;
 let pauseOpen = false;
@@ -228,25 +216,31 @@ const planes: PaperPlane[] = [];
 const planeBodyMat = new THREE.MeshStandardMaterial({ color: 0xfffdf5, roughness: 0.6 });
 const planeStripeMat = new THREE.MeshStandardMaterial({ color: 0xff4b7d, roughness: 0.5 });
 
+const noseShape = new THREE.ConeGeometry(0.18, 0.72, 3);
+const stripeShape = new THREE.BoxGeometry(0.06, 0.08, 0.52);
 function createPaperPlaneMesh(): THREE.Group {
   const g = new THREE.Group();
-  const nose = new THREE.Mesh(new THREE.ConeGeometry(0.18, 0.72, 3), planeBodyMat);
+  const nose = new THREE.Mesh(noseShape, planeBodyMat);
   nose.rotation.x = Math.PI / 2;
   nose.scale.set(1.6, 1, 0.35);
-  const stripe = new THREE.Mesh(new THREE.BoxGeometry(0.06, 0.08, 0.52), planeStripeMat);
+  const stripe = new THREE.Mesh(stripeShape, planeStripeMat);
   stripe.position.y = 0.04;
   g.add(nose, stripe);
   return g;
 }
 
 function throwPaperPlane() {
-  if (planeCooldown > 0 || aim >= 0 || flight > 0 || activeTask) return;
+  if (planeCooldown > 0 || aim >= 0 || flight > 0) return;
   planeCooldown = 0.45;
   wave = 0.45;
   const mesh = createPaperPlaneMesh();
   const forwardX = Math.sin(player.yaw);
   const forwardZ = Math.cos(player.yaw);
-  mesh.position.set(player.position.x + forwardX * 0.6, player.position.y + 1.55, player.position.z + forwardZ * 0.6);
+  mesh.position.set(
+    player.position.x + forwardX * 0.6,
+    player.position.y + 1.55,
+    player.position.z + forwardZ * 0.6,
+  );
   mesh.rotation.y = player.yaw;
   world.scene.add(mesh);
   planes.push({
@@ -254,7 +248,7 @@ function throwPaperPlane() {
     velocity: new THREE.Vector3(forwardX * 16.5, 2.2, forwardZ * 16.5),
     life: 2.2,
   });
-  sound(620, 0.09, 'triangle');
+  sound(820, 0.24, 'triangle', 180);
 }
 
 function addChaosCombo(reason: string, baseCoins: number) {
@@ -339,7 +333,7 @@ function coinFinish() {
   ctx.translate(64, 64);
   const metal = ctx.createLinearGradient(-28, -60, 28, 60);
   metal.addColorStop(0, '#fff7a0');
-  metal.addColorStop(.5, '#ffd72a');
+  metal.addColorStop(0.5, '#ffd72a');
   metal.addColorStop(1, '#f48a0d');
   ctx.fillStyle = '#a6490a';
   ctx.fillRect(-64, -64, 128, 128);
@@ -352,7 +346,7 @@ function coinFinish() {
   ctx.beginPath();
   for (let i = 0; i < 10; i++) {
     const radius = i % 2 ? 21 : 44;
-    const angle = i * Math.PI / 5;
+    const angle = (i * Math.PI) / 5;
     ctx.lineTo(Math.sin(angle) * radius, -Math.cos(angle) * radius);
   }
   ctx.fillStyle = '#fff6a4';
@@ -362,7 +356,7 @@ function coinFinish() {
   // Keep the extruded edge gold without introducing a second material.
   const uv = coinGeometry.getAttribute('uv');
   for (let i = 0; i < uv.count; i++) {
-    if (Math.abs(coinGeometry.getAttribute('normal').getZ(i)) < .5) uv.setXY(i, .5, .92);
+    if (Math.abs(coinGeometry.getAttribute('normal').getZ(i)) < 0.5) uv.setXY(i, 0.5, 0.92);
   }
   return new THREE.MeshBasicMaterial({ map });
 }
@@ -430,7 +424,8 @@ const npcWaypoints = world.npcWaypoints;
 const npcs: Npc[] = [];
 const npcContainer = new THREE.Group();
 world.scene.add(npcContainer);
-const wantedNpcCount = 9;
+const outdoorCount = 9;
+const wantedNpcCount = outdoorCount + 2;
 
 // 3D Prefect Vision Cone (shows patrol sightline for stealth & mischief!)
 const visionConeMat = new THREE.MeshBasicMaterial({
@@ -447,14 +442,16 @@ visionCone.position.y = 0.08;
 
 for (let index = 0; index < wantedNpcCount; index++) {
   const npc = createStudent((index + 1) % 5, 0.91 + (index % 3) * 0.04, index + 1);
-  const start = npcWaypoints[index]!.clone();
+  const indoors = index >= outdoorCount;
+  const node = indoors ? (index - outdoorCount) * 3 : index;
+  const start = (indoors ? world.wingWaypoints : npcWaypoints)[node]!.clone();
   npc.position.copy(start);
   if (index === 0) npc.add(visionCone);
   npcContainer.add(npc);
   npcs.push({
     actor: npc,
     destination: start.clone(),
-    node: index,
+    node,
     speed: 1.1 + Math.random() * 0.72,
     mood: index === 0 ? 'prefect' : (['friendly', 'curious', 'silly'] as const)[index % 3]!,
     pause: Math.random() * 2.5,
@@ -487,6 +484,7 @@ function updateSave(): void {
       save.location = { x: player.position.x, z: player.position.z };
       save.upper = player.position.y > 3;
       save.pinned = activeMission?.id ?? 1;
+      save.stage = activeMission && !isRace(activeMission.id) ? stage : 0;
     }
     saveGame(save);
   } catch (error) {
@@ -504,17 +502,25 @@ function notify(message: string): void {
   notificationTimer = window.setTimeout(() => status.classList.remove('visible'), 2700);
 }
 
-function sound(frequency: number, duration = 0.12, type: OscillatorType = 'sine'): void {
-  if (save.settings.effects <= 0 || document.hidden) return;
+function sound(
+  frequency: number,
+  duration = 0.12,
+  type: OscillatorType = 'sine',
+  end = frequency,
+  volume = 1,
+): void {
+  if (document.hidden) return;
   try {
     soundContext ??= new AudioContext();
+    if (save.settings.effects <= 0) return;
     if (soundContext.state === 'suspended') void soundContext.resume();
     const oscillator = soundContext.createOscillator();
     const gain = soundContext.createGain();
     const now = soundContext.currentTime;
     oscillator.type = type;
     oscillator.frequency.setValueAtTime(frequency, now);
-    gain.gain.setValueAtTime(Math.max(0.001, save.settings.effects / 100) * 0.08, now);
+    oscillator.frequency.exponentialRampToValueAtTime(end, now + duration);
+    gain.gain.setValueAtTime(Math.max(0.001, save.settings.effects / 100) * 0.08 * volume, now);
     gain.gain.exponentialRampToValueAtTime(0.001, now + duration);
     oscillator.connect(gain);
     gain.connect(soundContext.destination);
@@ -562,14 +568,18 @@ function playJingle(): void {
 
 function makeModal(title: string, content: string, className = ''): void {
   stopInput();
+  endPuzzle?.();
+  endPuzzle = undefined;
   overlayModal = title;
   const modal = document.querySelector<HTMLDivElement>('#modal');
   if (!modal) return;
-  modal.innerHTML = `<section class="modal-card ${className}"><div class="modal-ribbon"><span>WILLOW CREEK HIGH</span><h2>${title}</h2><button class="close-button" data-action="close-modal" aria-label="Close">✕</button></div><div class="modal-body">${content}</div></section>`;
+  modal.innerHTML = `<section class="modal-card ${className}"><div class="modal-ribbon"><span>SCHOOL SIMULATOR 3D</span><h2>${title}</h2><button class="close-button" data-action="close-modal" aria-label="Close">✕</button></div><div class="modal-body">${content}</div></section>`;
   modal.classList.add('shown');
 }
 
 function closeModal(): void {
+  endPuzzle?.();
+  endPuzzle = undefined;
   overlayModal = null;
   document.querySelector('#modal')?.classList.remove('shown');
 }
@@ -610,12 +620,7 @@ function renderHud(): void {
     <div class="trouble-panel"><span class="stars"></span><div id="suspicion-meter" hidden><span>👀</span><div class="sus-track"><i id="sus-bar"></i></div></div><div id="combo-badge" hidden></div></div>
     <button class="minimap" data-action="map" aria-label="Map"><canvas id="minimap" width="176" height="176"></canvas><span>N</span></button>
     <div class="guidance"><b id="bearing">➤</b><span id="distance"></span></div>
-    <div id="timing" hidden><i></i><b></b></div>
-    <div id="task-hud" hidden>
-      <div class="task-head"><strong id="task-prompt">RIG THE PRANK!</strong><span id="task-pips"></span></div>
-      <div class="task-track"><div class="task-zone" id="task-zone"></div><b id="task-needle"></b></div>
-      <small>TAP ACTION / SPACE IN THE GREEN!</small>
-    </div>
+    <div id="flick-line" hidden></div>
     <div class="status-bottom"><div class="stamina-block"><span>⚡</span><div class="stamina-track"><i id="stamina-bar"></i></div></div><span id="clock-label"></span></div>
     <div class="controls">
       <div class="joystick" id="joystick"><div class="joy-base"></div><div class="joy-knob" id="joy-knob"></div></div>
@@ -658,7 +663,7 @@ function renderPause(): void {
   updateSave();
   overlay.innerHTML = `
     <div class="pause-screen"><div class="pause-card">
-      <div class="modal-ribbon"><span>WILLOW CREEK HIGH</span><h1>PAUSED</h1></div>
+      <div class="modal-ribbon"><span>SCHOOL SIMULATOR 3D</span><h1>PAUSED</h1></div>
       <div class="pause-actions">
         <button class="cartoon-btn btn-gold full-button" data-action="resume">▶ BACK TO SCHOOL</button>
         <button class="cartoon-btn btn-sky full-button" data-action="missions">📋 CAMPUS QUESTS</button>
@@ -702,7 +707,8 @@ function openSettings(): void {
     'Game Settings',
     `
     <label class="setting-row"><span>CAMERA SPEED</span><input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="${save.settings.sensitivity}" /><b id="sensitivity-value">${save.settings.sensitivity.toFixed(1)}×</b></label>
-    <label class="setting-row"><span>GRAPHICS</span><select id="graphics">${['Low', 'Medium', 'High', 'Ultra'].map((level) => `<option ${save.settings.graphics === level ? 'selected' : ''}>${level}</option>`).join('')}</select></label>
+    <label class="setting-row"><span>GRAPHICS</span><input id="graphics" type="range" min="0" max="3" step="1" value="${qualityIndex(save.settings.graphics)}" /><b>${save.settings.graphics}</b></label>
+    <div class="gfx-info"><span id="resolution">${resolution()}</span> · Auto resolution · Low saves battery</div>
     <label class="setting-row"><span>MUSIC</span><input id="music-volume" type="range" min="0" max="100" step="1" value="${save.settings.music}" /><b>${save.settings.music}%</b></label>
     <label class="setting-row"><span>SOUND FX</span><input id="effects-volume" type="range" min="0" max="100" step="1" value="${save.settings.effects}" /><b>${save.settings.effects}%</b></label>
     <label class="setting-row"><span>BUTTON SIZE</span><input id="control-scale" type="range" min="0.8" max="1.25" step="0.05" value="${save.settings.controlScale}" /><b>${Math.round(save.settings.controlScale * 100)}%</b></label>
@@ -714,6 +720,8 @@ function openSettings(): void {
 }
 
 function missionMatchesFilter(m: Mission, filter: MissionFilter): boolean {
+  if (filter === 'indoor')
+    return world.landmarks.some((l) => l.name === m.target && l.kind === 'building') || m.target === 'Secret Room';
   if (filter === 'mischief') return m.kind === 'prank' || m.kind === 'chase';
   if (filter === 'sports') return m.kind === 'competition';
   if (filter === 'secret') return m.kind === 'secret' || m.kind === 'reach';
@@ -721,7 +729,7 @@ function missionMatchesFilter(m: Mission, filter: MissionFilter): boolean {
 }
 
 function openMissions(): void {
-  const open = missions.filter((mission) => !save.completed.includes(mission.id));
+  const open = campaign.filter((mission) => !save.completed.includes(mission.id));
   const unlocked = open.filter((mission) => mission.requiredLevel <= currentLevel());
   const filtered = unlocked.filter((m) => missionMatchesFilter(m, missionFilter));
   const locked = open.filter((mission) => mission.requiredLevel > currentLevel());
@@ -733,7 +741,7 @@ function openMissions(): void {
     `
     <p class="modal-note"><b>${save.completed.length} / ${missions.length}</b> done · <b>${save.xp} XP</b> · Tap any quest to track it!</p>
     ${active ? `<div class="mission-current"><span>${active.kind === 'prank' ? '😈 ACTIVE MISCHIEF' : '⭐ ACTIVE QUEST'}</span><strong>${esc(active.title)}</strong><p>${esc(active.description)}</p><button class="cartoon-btn btn-gold full-button" data-action="track-mission">KEEP TRACKING</button></div>` : ''}
-    <div class="filter-tabs">${tab('all', 'ALL')}${tab('mischief', '😈 MISCHIEF')}${tab('sports', '🏀 SPORTS')}${tab('secret', '🗝 SECRETS')}</div>
+    <div class="filter-tabs">${tab('all', 'ALL')}${tab('indoor', 'INDOOR')}${tab('mischief', '😈 MISCHIEF')}${tab('sports', '🏀 SPORTS')}${tab('secret', '🗝 SECRETS')}</div>
     <div class="mission-list">${filtered.map((mission) => `<button class="mission-row ${mission.kind === 'prank' ? 'is-prank' : ''}" data-mission="${mission.id}"><span class="mission-number">${mission.kind === 'prank' ? '😈' : String(mission.id).padStart(2, '0')}</span><span><b>${esc(mission.title)}</b><small>${mission.kind.toUpperCase()} · ${esc(mission.target)} · +${mission.xp} XP · ★${mission.coins}</small></span><i>›</i></button>`).join('') || '<p class="modal-note">No open quests in this tab right now—try another tab or level up!</p>'}</div>
     ${locked.length ? `<p class="modal-note">Next unlock: <b>${esc(locked[0]!.title)}</b> at Level ${locked[0]!.requiredLevel} (${locked.length} more locked).</p>` : ''}`,
   );
@@ -753,7 +761,7 @@ function openInventory(): void {
 function openAchievements(): void {
   const prankCount = save.completed.filter((id) => missions[id - 1]?.kind === 'prank').length;
   const items = [
-    ['First Day', 'Start your Willow Creek story.', gameStarted],
+    ['First Day', 'Start your school story.', gameStarted],
     ['Campus Explorer', 'Complete 5 activities.', save.completed.length >= 5],
     ['Prankster Pro', 'Pull off 3 mischief pranks.', prankCount >= 3],
     ['Busy Bee', 'Complete 15 activities.', save.completed.length >= 15],
@@ -780,7 +788,7 @@ function openMap(): void {
     .join('');
   makeModal(
     'Campus Map',
-    `<div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`,
+    `<p class="modal-note">Walk through the Computer Lab to reach the North Wing. From left to right · Art, Music, 8B, Robotics and Planetarium.</p><div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`,
   );
   drawLargeMap();
 }
@@ -788,15 +796,14 @@ function openMap(): void {
 function openCredits(): void {
   makeModal(
     'Credits',
-    `<p class="credits-copy"><b>School Simulator 3D · Mischief Edition</b><br>An original offline Willow Creek High 3D cartoon sandbox.<br><br>Includes interactive mischief pranks, stealth hiding spots, 3D paper-plane launcher, bounce pads, skateboard mode, and 50 campus quests.<br><br>Built with Three.js, TypeScript, Vite, and Capacitor.</p>`,
+    `<p class="credits-copy"><b>School Simulator 3D · Mischief Edition</b><br>Explore an offline cartoon campus.<br><br>Includes interactive mischief pranks, stealth hiding spots, 3D paper-plane launcher, bounce pads, skateboard mode, and ${missions.length} campus quests.<br><br>Built with Three.js, TypeScript, Vite, and Capacitor.</p>`,
   );
 }
 
-function pin(m: Mission | null) {
+function pin(m: Mission | null, resume = false) {
   activeMission = m;
-  activeTask = null;
   stages = m ? itinerary(m, world.landmarks) : [];
-  stage = 0;
+  stage = resume && m && m.id === save.pinned && !isRace(m.id) && save.stage < stages.length ? save.stage : 0;
   practice = false;
   aim = -1;
   flight = competitionTimer = chaseTimer = directionTimer = 0;
@@ -804,7 +811,7 @@ function pin(m: Mission | null) {
 }
 
 function nextMission() {
-  return missions.find((m) => !save.completed.includes(m.id) && m.requiredLevel <= currentLevel()) ?? null;
+  return campaign.find((m) => !save.completed.includes(m.id) && m.requiredLevel <= currentLevel()) ?? null;
 }
 
 function setMission(m: Mission) {
@@ -819,21 +826,25 @@ function completeMission(m: Mission, fx: PrankFx = 'confetti') {
   if (m !== activeMission || save.completed.includes(m.id) || m.requiredLevel > currentLevel()) return;
   const before = currentLevel();
   save.completed.push(m.id);
+  world.showReward(m.id);
   save.xp += m.xp;
   const prankBonus = m.kind === 'prank' && save.gear.includes(3) ? Math.round(m.coins * 0.5) : 0;
   save.coins += m.coins + prankBonus;
   if (m.kind === 'collect' || m.kind === 'secret' || m.kind === 'prank') {
-    if (!save.inventory.includes(m.title) && save.inventory.length < 24) save.inventory.push(m.title);
+    if (!save.inventory.includes(m.title) && save.inventory.length < missions.length) save.inventory.push(m.title);
   }
   if (m.kind === 'prank') save.trouble = Math.min(5, save.trouble + 1);
   if (m.kind === 'chase') save.trouble = 0;
   player.stamina = Math.min(100, player.stamina + 35);
   suspicion = 0;
-  activeTask = null;
   pin(nextMission());
   updateSave();
   celebrate(fx, player.position);
   screenShake = m.kind === 'prank' ? 0.28 : 0.14;
+  if (fx === 'bubbles') sound(160, 0.45, 'sine', 1250);
+  if (fx === 'bell') sound(1318, 0.65, 'sine', 1300, 0.55);
+  if (fx === 'stink') sound(270, 0.32, 'sawtooth', 58, 0.6);
+  if (m.kind === 'secret') sound(145, 0.23, 'square', 360, 0.4);
   playJingle();
 
   const rank = document.querySelector('.rank-pill');
@@ -854,11 +865,16 @@ function completeMission(m: Mission, fx: PrankFx = 'confetti') {
     objCard.classList.toggle('prank-card', next?.kind === 'prank');
     const sm = objCard.querySelector('small');
     const st = objCard.querySelector('strong');
-    if (sm) sm.textContent = next ? (next.kind === 'prank' ? '😈 MISCHIEF #' : 'MISSION #') + next.id : 'FREE PLAY';
+    if (sm)
+      sm.textContent = next ? (next.kind === 'prank' ? '😈 MISCHIEF #' : 'MISSION #') + next.id : 'FREE PLAY';
     if (st) st.textContent = next?.title ?? 'Campus Legend';
   }
   notify(
-    (next ? (before < currentLevel() ? 'LEVEL UP! LV ' + currentLevel() + ' · ' : 'MISSION CLEAR! ') : 'ALL 50 DONE! ') +
+    (next
+      ? before < currentLevel()
+        ? 'LEVEL UP! LV ' + currentLevel() + ' · '
+        : 'MISSION CLEAR! '
+      : 'ALL QUESTS DONE! ') +
       '+' +
       m.xp +
       ' XP · ★' +
@@ -876,81 +892,56 @@ function near() {
   return length < 0.1 || clearance(scratchOrigin, scratchDir.normalize(), length, world.blockers) >= length - 0.01;
 }
 
-function startInteractiveTask(m: Mission) {
-  const meta = taskMeta(m);
-  stopInput();
-  activeTask = {
-    mission: m,
-    meta,
-    clock: 0,
-    hits: 0,
-    targetCenter: 0.5,
-  };
-  wave = 0.5;
-  sound(520, 0.08, 'triangle');
-  notify(meta.prompt);
+function startInteractiveTask(m: Mission, replay = false) {
+  makeModal(esc(m.title), '<div id="board"></div>', 'challenge-card');
+  const easy = save.gear.includes(2) || (m.kind === 'prank' && save.gear.includes(3));
+  endPuzzle = mountChallenge(document.getElementById('board')!, m, easy, sound, () => {
+    closeModal();
+    if (replay) {
+      celebrate(effect(m));
+      playJingle();
+      notify('Practice complete!');
+      return;
+    }
+    if (m.kind === 'prank') addChaosCombo('MISCHIEF!', 6);
+    if (m.id === 1) wave = 1;
+    completeMission(m, effect(m));
+  });
 }
 
-function resolveTaskTap() {
-  if (!activeTask) return;
-  const task = activeTask;
-  const pos = 0.5 - 0.5 * Math.cos(task.clock * task.meta.speed);
-  const easy = save.gear.includes(2) || (task.meta.type === 'prank_rig' && save.gear.includes(3));
-  const halfWidth = easy ? 0.2 : 0.14;
-  if (Math.abs(pos - task.targetCenter) <= halfWidth) {
-    task.hits++;
-    wave = 0.5;
-    sound(580 + task.hits * 140, 0.11, 'triangle');
-    celebrate(task.meta.fx, player.position);
-    if (task.hits >= task.meta.hits) {
-      const finished = task.mission;
-      const fx = task.meta.fx;
-      activeTask = null;
-      if (finished.kind === 'prank') addChaosCombo('PRANK PULLED OFF!', 6);
-      completeMission(finished, fx);
-    } else {
-      // Shift target zone slightly on each hit so every tap feels interactive!
-      task.targetCenter = [0.5, 0.34, 0.66][task.hits % 3]!;
-      notify(`Nice! ${task.hits} / ${task.meta.hits} — keep going!`);
-    }
-  } else {
-    sound(185, 0.16, 'sawtooth');
-    screenShake = 0.18;
-    if (task.meta.risk) {
-      suspicion = Math.min(100, suspicion + 28);
-      if (suspicion >= 100) {
-        activeTask = null;
-        save.trouble = Math.min(5, Math.max(3, save.trouble + 1));
-        suspicion = 0;
-        notify('Busted making noise! Run or hide in a locker!');
-        return;
-      }
-      notify('Oops! Too noisy — watch the green zone!');
-    } else {
-      notify('Missed the beat! Try again!');
-    }
+function releaseShot(dx: number, up: number) {
+  const hoop = shotEnd.x < 0;
+  const result = flick(dx, up, innerHeight, hoop, save.gear.includes(2));
+  if (!result.enough) {
+    notify('Swipe higher to add power!');
+    return;
   }
+  scored = result.scored;
+  aim = -1;
+  flight = 1;
+  shotStart.copy(player.position);
+  shotStart.y += hoop ? 2.12 : 0.32;
+  shotStart.x += 0.44;
+  if (hoop) shotStart.z += 0.31;
+  ball.position.copy(shotStart);
+  ball.visible = true;
+  if (hoop) {
+    if (!scored) shotEnd.z += Math.sign(result.slope) * Math.max(1.2, Math.abs(result.slope) * 4);
+  } else {
+    shotEnd.z += result.slope * 5;
+    shotEnd.y = scored ? 1.85 : 0.65;
+    if (!scored && Math.abs(result.slope) < 0.3) shotEnd.x -= 1.5;
+  }
+  sound(260, 0.18, 'triangle', 75);
 }
 
 function doAction() {
   const m = activeMission;
   if (flight || chaseTimer || competitionTimer) return;
-  if (activeTask) {
-    resolveTaskTap();
-    return;
-  }
   if (aim >= 0) {
-    scored = onTarget(aimValue(aim), save.gear.includes(2));
     aim = -1;
-    flight = 1;
-    shotStart.copy(player.position);
-    shotStart.y += shotEnd.x < 0 ? 2.12 : 0.32;
-    shotStart.x += 0.44;
-    if (shotEnd.x < 0) shotStart.z += 0.31;
-    ball.position.copy(shotStart);
-    ball.visible = true;
-    if (!scored) shotEnd.z += shotEnd.x < 0 ? 1.55 : 5;
-    sound(320, 0.1, 'triangle');
+    practice = false;
+    stopInput();
     return;
   }
   if (m && near()) {
@@ -959,6 +950,7 @@ function doAction() {
       return;
     }
     if (m.kind === 'chase') {
+      pursuit = 0;
       const prefect = npcs[0]!;
       prefect.actor.position.set(1, 0.15, -10);
       prefect.pause = 0;
@@ -982,6 +974,7 @@ function doAction() {
         competitionTimer = m.id === 18 ? 32 : 14;
         notify('GO! Blaze through every golden gate!');
       } else {
+        updateSave();
         notify('Got it! Now head to · ' + stages[stage]!.label);
       }
       return;
@@ -1007,6 +1000,21 @@ function doAction() {
       return;
     }
   }
+  const practiceTask =
+    place &&
+    missions.find(
+      (m) =>
+        m.target === place.name &&
+        save.completed.includes(m.id) &&
+        !isRace(m.id) &&
+        !isShot(m.id) &&
+        m.kind !== 'reach' &&
+        m.kind !== 'chase',
+    );
+  if (practiceTask) {
+    startInteractiveTask(practiceTask, true);
+    return;
+  }
   const buddy = npcs.find((n) => n.actor.position.distanceTo(player.position) < 3.1);
   if (buddy) {
     triggerEmote();
@@ -1020,7 +1028,9 @@ function doAction() {
     notify(quips[Math.floor(Math.random() * quips.length)]!);
     return;
   }
-  notify(m ? stages[stage]!.label + ' · Follow the gold compass arrow!' : 'All 50 quests done! Cause chaos in Free Play!');
+  notify(
+    m ? stages[stage]!.label + ' · Follow the gold compass arrow!' : 'All quests done! Cause chaos in Free Play!',
+  );
 }
 
 function beginShot(m: Mission) {
@@ -1037,14 +1047,7 @@ function beginShot(m: Mission) {
 
 function updateActivity(dt: number) {
   const m = activeMission;
-  if (activeTask) {
-    activeTask.clock += dt;
-    return;
-  }
-  if (aim >= 0) {
-    aim += dt;
-    return;
-  }
+  if (aim >= 0) return;
   if (flight) {
     flight = Math.max(0, flight - dt);
     const t = 1 - flight;
@@ -1052,6 +1055,7 @@ function updateActivity(dt: number) {
     ball.position.y += 4 * t * (1 - t) * (shotEnd.x < 0 ? 2.1 : 1.25);
     if (!flight) {
       ball.visible = false;
+      sound(scored ? 840 : 155, 0.22, 'triangle', scored ? 1250 : 62);
       if (practice) {
         practice = false;
         if (scored) {
@@ -1069,7 +1073,12 @@ function updateActivity(dt: number) {
     chaseTimer = Math.max(0, chaseTimer - dt);
     grace -= dt;
     const prefect = npcs[0]!;
-    if (grace <= 0 && prefect.stun <= 0 && prefect.actor.position.distanceTo(player.position) < 1.38) {
+    if (
+      grace <= 0 &&
+      prefect.stun <= 0 &&
+      prefect.actor.position.distanceTo(player.position) < 1.38 &&
+      canSeePlayer(prefect.actor.position)
+    ) {
       chaseTimer = 0;
       save.trouble = 0;
       sound(180, 0.2, 'sawtooth');
@@ -1101,10 +1110,6 @@ function updateActivity(dt: number) {
 }
 
 function doJump(): void {
-  if (activeTask) {
-    resolveTaskTap();
-    return;
-  }
   if (!player.grounded || aim >= 0 || flight) return;
   player.velocityY = player.skating ? 8.1 : 7.45;
   player.grounded = false;
@@ -1158,14 +1163,14 @@ function drawMinimap(id = 'minimap', size = 176) {
   const ctx = document.querySelector<HTMLCanvasElement>('#' + id)?.getContext('2d');
   if (!ctx) return;
   const big = id === 'large-map',
-    zoom = size / (big ? 173 : 66),
+    zoom = size / (big ? 205 : 66),
     p = player.position;
   ctx.save();
   ctx.fillStyle = '#8ad66c';
   ctx.fillRect(0, 0, size, size);
   ctx.translate(size / 2, size / 2);
   ctx.scale(zoom, zoom);
-  ctx.translate(big ? 0 : -p.x, big ? -20 : -p.z);
+  ctx.translate(big ? 0 : -p.x, big ? -2 : -p.z);
   ctx.fillStyle = '#feebc8';
   ctx.fillRect(-5, -16, 10, 79);
   ctx.fillRect(-58, -4, 116, 8);
@@ -1185,10 +1190,34 @@ function drawMinimap(id = 'minimap', size = 176) {
   dot(0, 43, 3.55, '#42a8e0');
   ctx.fillStyle = '#db7350';
   ctx.fillRect(-25, -40, 50, 24);
+  ctx.fillStyle = '#6657aa';
+  ctx.fillRect(-30, -74, 60, 24);
+  ctx.fillStyle = '#ffebbb';
+  ctx.fillRect(-3, -50, 6, 34);
+  ctx.fillRect(-30, -57, 60, 6);
+  ctx.fillRect(-25, -22, 50, 6);
+  for (let i = -2; i <= 2; i++) {
+    ctx.fillRect(i * 12 - 1.8, -66, 3.6, 11);
+    ctx.fillRect(i * 9.5 - 1.8, -30, 3.6, 11);
+  }
+  dot(0, -82, 3.3, '#258bd6');
+  if (big) {
+    ctx.fillStyle = '#12294d';
+    ctx.font = 'bold 7px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('NORTH WING', 0, -76);
+    ctx.fillText('SCHOOL', 0, -42);
+  }
+  ctx.fillStyle = '#db7350';
   for (const x of [-41, 27]) for (const z of [-28, -4, 13]) ctx.fillRect(x, z, 14, z === -28 ? 13 : 9);
   for (const pad of world.bouncePads) dot(pad.position.x, pad.position.z, 1.4, '#ff4d79');
   for (const npc of npcs)
-    dot(npc.actor.position.x, npc.actor.position.z, npc === npcs[0] ? 1.8 : 1.25, npc === npcs[0] ? '#e62242' : '#fff');
+    dot(
+      npc.actor.position.x,
+      npc.actor.position.z,
+      npc === npcs[0] ? 1.8 : 1.25,
+      npc === npcs[0] ? '#e62242' : '#fff',
+    );
   const target = stages[stage]?.at;
   if (target && !chaseTimer) {
     ctx.strokeStyle = '#8c551a';
@@ -1384,7 +1413,13 @@ overlay.addEventListener('click', (event) => {
 overlay.addEventListener('input', (event) => {
   const target = event.target;
   if (!(target instanceof HTMLInputElement)) return;
-  if (target.id === 'sensitivity') {
+  if (target.id === 'graphics') {
+    save.settings.graphics = presets[Number(target.value)]!;
+    if (target.nextElementSibling) target.nextElementSibling.textContent = save.settings.graphics;
+    budget = new FrameBudget();
+    viewportResize();
+    updateSave();
+  } else if (target.id === 'sensitivity') {
     save.settings.sensitivity = Number(target.value);
     const label = document.querySelector('#sensitivity-value');
     if (label) label.textContent = `${save.settings.sensitivity.toFixed(1)}×`;
@@ -1401,7 +1436,8 @@ overlay.addEventListener('input', (event) => {
   } else if (target.id === 'control-scale') {
     save.settings.controlScale = Number(target.value);
     applyControlSettings();
-    if (target.nextElementSibling) target.nextElementSibling.textContent = `${Math.round(save.settings.controlScale * 100)}%`;
+    if (target.nextElementSibling)
+      target.nextElementSibling.textContent = `${Math.round(save.settings.controlScale * 100)}%`;
     updateSave();
   } else if (target.id === 'joystick-offset') {
     save.settings.joystickOffsetX = Number(target.value);
@@ -1417,15 +1453,6 @@ overlay.addEventListener('input', (event) => {
     save.settings.controlsOffsetY = Number(target.value);
     applyControlSettings();
     if (target.nextElementSibling) target.nextElementSibling.textContent = `${save.settings.controlsOffsetY}px`;
-    updateSave();
-  }
-});
-
-overlay.addEventListener('change', (event) => {
-  const target = event.target;
-  if (target instanceof HTMLSelectElement && target.id === 'graphics') {
-    save.settings.graphics = target.value;
-    viewportResize();
     updateSave();
   }
 });
@@ -1451,13 +1478,36 @@ overlay.addEventListener('pointerdown', (event) => {
     touchMovement(event);
     return;
   }
-  if (!cameraDragging && !target.closest('button, input, select, #joystick') && aim < 0 && !flight && !activeTask) {
+  if (aim >= 0 && !swipe && !target.closest('button, input, #joystick')) {
+    event.preventDefault();
+    overlay.setPointerCapture(event.pointerId);
+    swipe = { id: event.pointerId, x: event.clientX, y: event.clientY };
+    return;
+  }
+  if (!cameraDragging && !target.closest('button, input, select, #joystick') && aim < 0 && !flight) {
     overlay.setPointerCapture(event.pointerId);
     cameraDragging = { x: event.clientX, y: event.clientY, id: event.pointerId };
   }
 });
 
 overlay.addEventListener('pointermove', (event) => {
+  if (swipe?.id === event.pointerId) {
+    const line = document.getElementById('flick-line')!;
+    const dx = event.clientX - swipe.x,
+      dy = event.clientY - swipe.y;
+    line.hidden = false;
+    line.style.cssText =
+      'left:' +
+      swipe.x +
+      'px;top:' +
+      swipe.y +
+      'px;width:' +
+      Math.hypot(dx, dy) +
+      'px;transform:rotate(' +
+      Math.atan2(dy, dx) +
+      'rad)';
+    return;
+  }
   if (joystickPointer === event.pointerId) {
     touchMovement(event);
   } else if (cameraDragging?.id === event.pointerId) {
@@ -1473,7 +1523,16 @@ overlay.addEventListener('pointermove', (event) => {
   }
 });
 
+function clearSwipe() {
+  swipe = null;
+  const line = document.getElementById('flick-line');
+  if (line) line.hidden = true;
+}
 function stopPointer(event: PointerEvent): void {
+  if (swipe?.id === event.pointerId) {
+    if (event.type === 'pointerup' && aim >= 0) releaseShot(event.clientX - swipe.x, swipe.y - event.clientY);
+    clearSwipe();
+  }
   if (joystickPointer === event.pointerId) {
     joystickPointer = null;
     joyAxis = { x: 0, y: 0 };
@@ -1487,6 +1546,7 @@ overlay.addEventListener('pointercancel', stopPointer);
 overlay.addEventListener('lostpointercapture', stopPointer);
 
 function stopInput() {
+  clearSwipe();
   keys.clear();
   joystickPointer = null;
   cameraDragging = null;
@@ -1499,11 +1559,11 @@ function stopInput() {
 }
 
 function back() {
-  if (activeTask) {
-    activeTask = null;
-    notify('Task paused — step back up when ready!');
-  } else if (overlayModal) closeModal();
-  else if (pauseOpen) enterGame();
+  if (overlayModal) closeModal();
+  else if (aim >= 0 && !pauseOpen && !menuOpen) {
+    aim = -1;
+    stopInput();
+  } else if (pauseOpen) enterGame();
   else if (!menuOpen) renderPause();
 }
 
@@ -1515,6 +1575,11 @@ window.addEventListener('keydown', (e) => {
     return;
   }
   if (menuOpen || pauseOpen || overlayModal) return;
+  if (aim >= 0 && ['arrowup', 'arrowleft', 'arrowright'].includes(key)) {
+    e.preventDefault();
+    releaseShot((key === 'arrowup' ? 0 : key === 'arrowleft' ? -0.13 : 0.13) * innerHeight, innerHeight * 0.25);
+    return;
+  }
   keys.add(key);
   if (key === 'e') doAction();
   if (key === 'c') toggleCrouch();
@@ -1530,20 +1595,46 @@ window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
 window.addEventListener('blur', stopInput);
 void App.addListener('backButton', back).catch(() => {});
 
+let budget = new FrameBudget(),
+  redraw = true,
+  quality = 1,
+  shadowTime = 0,
+  menuTime = 0,
+  hudTime = 0;
+const matte = new THREE.MeshLambertMaterial({ vertexColors: true });
+const resolution = () => renderer.domElement.width + ' × ' + renderer.domElement.height;
+function resizeBuffer() {
+  const w = Math.max(1, innerWidth),
+    h = Math.max(1, innerHeight);
+  const ratio = pixelRatio(w, h, devicePixelRatio || 1, quality, budget.scale);
+  renderer.setDrawingBufferSize(w, h, ratio);
+  const label = document.getElementById('resolution');
+  if (label) label.textContent = resolution();
+  redraw = true;
+}
 const viewportResize = () => {
-  const width = window.innerWidth;
-  const height = window.innerHeight;
-  camera.aspect = width / height;
+  camera.aspect = innerWidth / Math.max(1, innerHeight);
   camera.updateProjectionMatrix();
-  renderer.setSize(width, height);
-  const quality = ['Low', 'Medium', 'High', 'Ultra'].indexOf(save.settings.graphics);
-  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, [0.85, 1.15, 1.5, 1.85][quality] ?? 1.15));
+  quality = qualityIndex(save.settings.graphics);
+  resizeBuffer();
+  world.petals.count = [0, 14, 26, 36][quality]!;
   renderer.shadowMap.enabled = quality > 0;
-  // Bug fix: keep shadows updating cleanly on Medium+ instead of freezing on Medium.
-  renderer.shadowMap.autoUpdate = quality >= 1;
-  for (const group of [playerGroup, npcContainer])
+  renderer.shadowMap.autoUpdate = false;
+  const shadow = world.sun.shadow;
+  const dimension = [512, 1024, 1536, 2048][quality]!;
+  if (shadow.mapSize.width !== dimension) {
+    shadow.map?.dispose();
+    shadow.map = null;
+    shadow.mapSize.set(dimension, dimension);
+  }
+  if (quality < 2) world.sun.position.set(32, 52, 28);
+  world.scene.traverse((part) => {
+    if (part instanceof THREE.Mesh && (part.material === paint || part.material === matte))
+      part.material = quality < 2 ? matte : paint;
+  });
+  for (const group of [playerGroup, npcContainer, ...world.playBalls.map((pb) => pb.mesh)])
     group.traverse((part) => {
-      if (part instanceof THREE.Mesh && !part.material.transparent) part.castShadow = quality >= 1;
+      if (part instanceof THREE.Mesh && !part.material.transparent) part.castShadow = quality >= 2;
     });
   renderer.shadowMap.needsUpdate = true;
   if (menuOpen) previewCampus();
@@ -1566,7 +1657,7 @@ function updateWorldLife(dt: number, elapsed: number) {
   const sunHeight = Math.sin(sunAngle);
   world.sunOrb.position.set(Math.cos(sunAngle) * 84, Math.max(12, Math.abs(sunHeight) * 86), -70);
   (world.sunOrb.material as THREE.MeshBasicMaterial).color.setHex(sunHeight >= 0 ? 0xfff2a6 : 0xcde3ff);
-  if (sunHeight >= 0) {
+  if (sunHeight >= 0 && quality >= 2) {
     world.sun.position.set(Math.cos(sunAngle) * 44, Math.max(18, sunHeight * 56), 28);
   }
 
@@ -1588,7 +1679,7 @@ function updateWorldLife(dt: number, elapsed: number) {
   for (let i = 0; i < world.petals.count; i++) {
     const px = Math.sin(i * 19.3 + elapsed * 0.25) * 42;
     const pz = Math.cos(i * 11.7 + elapsed * 0.2) * 52 + 12;
-    const py = ((i * 2.7 - elapsed * 0.9) % 11 + 11) % 11 + 0.3;
+    const py = ((((i * 2.7 - elapsed * 0.9) % 11) + 11) % 11) + 0.3;
     petalDummy.position.set(px, py, pz);
     petalDummy.rotation.set(elapsed + i, elapsed * 1.4 + i, elapsed * 0.8);
     petalDummy.updateMatrix();
@@ -1659,7 +1750,10 @@ function updateHud(dt: number) {
   }
   const light = THREE.MathUtils.clamp(Math.sin(((dayClock - 6) * Math.PI) / 12) * 1.45, 0.14, 1);
   const sunsetFactor = Math.max(0, 1 - Math.abs(light - 0.38) * 3.4);
-  currentSky.copy(nightSky).lerp(daylightSky, light).lerp(sunsetSky, sunsetFactor * 0.42);
+  currentSky
+    .copy(nightSky)
+    .lerp(daylightSky, light)
+    .lerp(sunsetSky, sunsetFactor * 0.42);
   world.scene.background = currentSky;
   if (world.scene.fog instanceof THREE.Fog) {
     world.scene.fog.color.copy(currentSky).lerp(fogTint, light * 0.44);
@@ -1701,62 +1795,31 @@ function updateHud(dt: number) {
     target = stages[stage],
     p = player.position;
   const shot = aim >= 0 || flight > 0;
-  const doingTask = !!activeTask;
+
   const ready = near() && !competitionTimer && !chaseTimer && m?.kind !== 'reach';
   const action = document.getElementById('action-button');
   if (action) {
-    action.classList.toggle('ready', ready || shot || doingTask);
+    action.classList.toggle('ready', ready || shot);
     const sm = action.querySelector('small');
-    if (sm) sm.textContent = doingTask ? 'HIT!' : shot ? 'Shoot' : ready ? target!.verb : 'Action';
-  }
-
-  const gauge = document.getElementById('timing');
-  if (gauge) {
-    gauge.hidden = aim < 0;
-    gauge.classList.toggle('boost', save.gear.includes(2));
-    if (aim >= 0) {
-      const needle = gauge.querySelector('b');
-      if (needle) needle.style.left = aimValue(aim) * 100 + '%';
-    }
-  }
-
-  // Interactive Prank / Lockpick / Task Mini-Game HUD
-  const taskHud = document.getElementById('task-hud');
-  if (taskHud) {
-    taskHud.hidden = !activeTask;
-    if (activeTask) {
-      const promptEl = document.getElementById('task-prompt');
-      const pipsEl = document.getElementById('task-pips');
-      const zoneEl = document.getElementById('task-zone');
-      const needleEl = document.getElementById('task-needle');
-      const easy = save.gear.includes(2) || (activeTask.meta.type === 'prank_rig' && save.gear.includes(3));
-      const halfWidth = easy ? 20 : 14;
-      const needlePos = (0.5 - 0.5 * Math.cos(activeTask.clock * activeTask.meta.speed)) * 100;
-      if (promptEl) promptEl.textContent = activeTask.meta.prompt;
-      if (pipsEl)
-        pipsEl.textContent =
-          '● '.repeat(activeTask.hits) + '○ '.repeat(Math.max(0, activeTask.meta.hits - activeTask.hits));
-      if (zoneEl) {
-        zoneEl.style.left = activeTask.targetCenter * 100 - halfWidth + '%';
-        zoneEl.style.width = halfWidth * 2 + '%';
-      }
-      if (needleEl) needleEl.style.left = needlePos + '%';
-    }
+    if (sm) sm.textContent = shot ? (flight ? '…' : 'Cancel') : ready ? target!.verb : 'Action';
   }
 
   const objective = document.getElementById('objective-copy');
   const compass = document.querySelector<HTMLElement>('.guidance');
-  if (compass) compass.hidden = (!target && !shot) || doingTask;
-  missionMarker.visible = !!target && !shot && !chaseTimer && !doingTask;
+  if (compass) compass.hidden = !target && !shot;
+  missionMarker.visible = !!target && !shot && !chaseTimer;
   if (objective && compass) {
-    if (doingTask && activeTask) {
-      objective.textContent = activeTask.meta.prompt;
-    } else if (shot) {
-      objective.textContent = flight ? 'Shot in flight!' : (shotEnd.x < 0 ? 'Basketball' : 'Football') + ' · Timing!';
+    if (shot) {
+      objective.textContent = flight
+        ? 'Shot in flight!'
+        : shotEnd.x < 0
+          ? 'Swipe straight up ↑'
+          : 'Swipe diagonally ↖ or ↗';
       const bEl = document.getElementById('bearing');
       const dEl = document.getElementById('distance');
-      if (bEl) bEl.textContent = '';
-      if (dEl) dEl.textContent = flight ? '' : 'Shoot in the green!';
+      if (bEl) bEl.textContent = shotEnd.x < 0 ? '↑' : '↗';
+      if (bEl) bEl.style.transform = 'none';
+      if (dEl) dEl.textContent = flight ? '' : 'Swipe to shoot!';
       compass.hidden = !!flight;
     } else if (target && m) {
       const dist = p.distanceTo(target.at);
@@ -1768,8 +1831,12 @@ function updateHud(dt: number) {
           : ready
             ? 'Tap ' + target.verb + ' · ' + target.label
             : (sneak ? 'Sneak · ' : '') + target.label;
-      directionTimer -= dt;
-      if (directionTimer <= 0) {
+      if (directionTimer !== 0) directionTimer -= dt;
+      if (
+        directionTimer <= 0 &&
+        !chaseTimer &&
+        (directionTimer === 0 || player.speed > 0.05 || directionTimer <= -1)
+      ) {
         route = guide(p, target.at);
         directionTimer = 0.18;
       }
@@ -1801,6 +1868,13 @@ function updateHud(dt: number) {
   }
 }
 
+function canSeePlayer(from: THREE.Vector3) {
+  scratchOrigin.copy(from);
+  scratchOrigin.y += 1.4;
+  scratchDir.copy(player.position).sub(from);
+  const length = scratchDir.length();
+  return length < 0.2 || clearance(scratchOrigin, scratchDir.normalize(), length, world.blockers) >= length - 0.01;
+}
 let pursuit = 0;
 function updateNpcs(dt: number, elapsed: number) {
   pursuit -= dt;
@@ -1823,12 +1897,14 @@ function updateNpcs(dt: number, elapsed: number) {
       continue;
     }
 
-    const chase = !player.hiddenIn && save.trouble >= 3 && (n.mood === 'prefect' || save.trouble >= 5);
+    const chase =
+      i < outdoorCount && !player.hiddenIn && save.trouble >= 3 && (n.mood === 'prefect' || save.trouble >= 5);
 
     // Prefect 3D Vision Cone & Suspicion detection!
     if (n.mood === 'prefect') {
       const showCone = save.trouble >= 1 || activeMission?.kind === 'prank' || activeMission?.kind === 'reach';
       visionCone.visible = showCone;
+      if (!showCone) suspicion = 0;
       if (showCone) {
         const toPlayerX = player.position.x - pos.x;
         const toPlayerZ = player.position.z - pos.z;
@@ -1836,7 +1912,12 @@ function updateNpcs(dt: number, elapsed: number) {
         const facingX = Math.sin(n.actor.rotation.y);
         const facingZ = Math.cos(n.actor.rotation.y);
         const dot = (toPlayerX * facingX + toPlayerZ * facingZ) / (dist || 1);
-        const inSight = !player.hiddenIn && dist < 9.5 && dot > 0.68 && Math.abs(player.position.y - pos.y) < 2;
+        const inSight =
+          !player.hiddenIn &&
+          dist < 9.5 &&
+          dot > 0.68 &&
+          Math.abs(player.position.y - pos.y) < 2 &&
+          canSeePlayer(pos);
         if (inSight && (save.trouble >= 1 || activeMission?.kind === 'prank' || activeMission?.kind === 'reach')) {
           const sneakFactor = player.crouching ? (save.gear.includes(4) ? 0.35 : 0.55) : 1.0;
           suspicion = Math.min(100, suspicion + dt * 42 * sneakFactor);
@@ -1858,10 +1939,11 @@ function updateNpcs(dt: number, elapsed: number) {
 
     n.pause = Math.max(0, n.pause - dt);
     if (chase) {
-      if (pursuit <= 0 || pos.distanceTo(n.destination) < 0.5) n.destination.copy(guide(pos, player.position));
+      if (pursuit <= 0) n.destination.copy(guide(pos, player.position));
     } else if (n.pause <= 0 && pos.distanceTo(n.destination) < 0.7) {
-      n.node = (n.node + 1) % npcWaypoints.length;
-      n.destination.copy(npcWaypoints[n.node]!);
+      const path = i >= outdoorCount ? world.wingWaypoints : npcWaypoints;
+      n.node = (n.node + 1) % path.length;
+      n.destination.copy(path[n.node]!);
       n.pause = 0.4 + Math.random() * 1.3;
     }
     const dx = n.destination.x - pos.x,
@@ -1879,11 +1961,19 @@ function updateNpcs(dt: number, elapsed: number) {
       n.phase += step * 2.85;
     }
     n.actor.visible = pos.distanceToSquared(player.position) < (save.settings.graphics === 'Low' ? 900 : 2800);
-    if (n.actor.visible) {
-      pose(n.actor, n.phase, moving ? 0.72 : 0, n.react > 0.8, n.react > 0 ? elapsed : 0, { idleTime: elapsed + i });
+    if (n.actor.visible && (pos.distanceToSquared(player.position) < 400 || pursuit <= 0 || n.react > 0)) {
+      pose(n.actor, n.phase, moving ? 0.72 : 0, n.react > 0.8, n.react > 0 ? elapsed : 0, {
+        idleTime: elapsed + i,
+      });
     }
     // Bug fix: cooldown prevents draining all trouble stars in 60ms!
-    if (chase && !chaseTimer && prefectHitCooldown <= 0 && pos.distanceTo(player.position) < 1.48) {
+    if (
+      chase &&
+      !chaseTimer &&
+      prefectHitCooldown <= 0 &&
+      pos.distanceTo(player.position) < 1.48 &&
+      canSeePlayer(pos)
+    ) {
       prefectHitCooldown = 2.8;
       save.trouble = Math.max(0, save.trouble - 1);
       sound(220, 0.14, 'sawtooth');
@@ -1936,7 +2026,7 @@ function updatePlayer(dt: number, elapsed: number) {
     held('d', 'arrowright') - held('a', 'arrowleft') + joyAxis.x,
     held('w', 'arrowup') - held('s', 'arrowdown') - joyAxis.y,
   );
-  if (aim >= 0 || flight || activeTask) moveInput.set(0, 0);
+  if (aim >= 0 || flight) moveInput.set(0, 0);
   if (moveInput.lengthSq() > 1) moveInput.normalize();
   if (player.stamina > 28) exhausted = false;
   const sprint =
@@ -1977,9 +2067,7 @@ function updatePlayer(dt: number, elapsed: number) {
   playerGroup.position.copy(p);
 
   // Check if hiding in a Locker or Garden Bush while crouched!
-  const hideSpot = player.crouching
-    ? world.hideSpots.find((h) => h.position.distanceTo(p) < 2.15)
-    : undefined;
+  const hideSpot = player.crouching ? world.hideSpots.find((h) => h.position.distanceTo(p) < 2.15) : undefined;
   const wasHidden = player.hiddenIn;
   player.hiddenIn = hideSpot?.name ?? '';
   if (player.hiddenIn && !wasHidden) {
@@ -1996,6 +2084,14 @@ function updatePlayer(dt: number, elapsed: number) {
 
   wave = Math.max(0, wave - dt);
   walkCycle += dt * player.speed * 2;
+  if (player.grounded && !player.crouching && player.speed > 1) {
+    stepDistance += dt * player.speed;
+    if (stepDistance > (player.skating ? 3 : 1.88)) {
+      stepDistance = 0;
+      const hard = p.z < -15 || Math.abs(p.x) < 5;
+      sound(player.skating ? 155 : hard ? 110 : 82, player.skating ? 0.17 : 0.075, 'triangle', 48, 0.28);
+    }
+  }
   pose(playerGroup, walkCycle, Math.min(1, player.speed / 5), !player.grounded, wave, {
     skating: player.skating,
     crouching: player.crouching,
@@ -2009,7 +2105,15 @@ function animate(timestamp?: number) {
   requestAnimationFrame(animate);
   timer.update(timestamp);
   if (document.hidden) return;
-  const dt = Math.min(timer.getDelta(), 0.1);
+  const raw = timer.getDelta();
+  const frozen = pauseOpen || !!overlayModal;
+  if (frozen && !redraw) return;
+  menuTime += raw;
+  if (menuOpen && !redraw && menuTime < 1 / 30) return;
+  const dt = Math.min(menuOpen ? menuTime : raw, 0.1);
+  menuTime = 0;
+  if (!menuOpen && !frozen && !redraw && budget.sample(raw)) resizeBuffer();
+  redraw = false;
   const elapsed = performance.now() / 1000;
   if (menuOpen) {
     world.clouds.rotation.y += dt * 0.012;
@@ -2025,7 +2129,11 @@ function animate(timestamp?: number) {
     updateWorldLife(dt, elapsed);
     updatePlanes(dt);
     updateTokens(elapsed);
-    updateHud(dt);
+    hudTime += dt;
+    if (hudTime >= 1 / 20) {
+      updateHud(hudTime);
+      hudTime = 0;
+    }
     particles(dt);
     lastAutoSave += dt;
     if (lastAutoSave >= 12) {
@@ -2035,6 +2143,11 @@ function animate(timestamp?: number) {
   }
   world.skyDome.position.copy(camera.position);
   world.skyDome.material.uniforms.zenith!.value = world.scene.background;
+  shadowTime += dt;
+  if (quality >= 2 && shadowTime >= 1 / (quality === 2 ? 12 : 24)) {
+    renderer.shadowMap.needsUpdate = true;
+    shadowTime = 0;
+  }
   renderer.render(world.scene, camera);
 }
 
@@ -2042,9 +2155,11 @@ pin(
   missions.find(
     (m) => m.id === save.pinned && !save.completed.includes(m.id) && m.requiredLevel <= currentLevel(),
   ) ?? nextMission(),
+  true,
 );
 player.position.y = floorHeight(player.position);
 resolveCollision(player.position, world.blockers, 0.43);
+for (const id of save.completed) world.showReward(id);
 populateMenu();
 applyControlSettings();
 viewportResize();
@@ -2053,6 +2168,7 @@ animate();
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     stopInput();
+    updateSave();
     if (!menuOpen && !pauseOpen) {
       closeModal();
       renderPause();

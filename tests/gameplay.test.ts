@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import { Vector3 } from 'three';
-import { missions, levelFromXp, loadSave, buyGear } from '../src/game/progression';
-import { aimValue, campusGuide, isRace, itinerary, onTarget } from '../src/game/activities';
+import { campaign, missions, levelFromXp, loadSave, buyGear } from '../src/game/progression';
+import { flick, campusGuide, isRace, itinerary } from '../src/game/activities';
 import { createSchoolWorld, floorHeight, resolveCollision, clearance } from '../src/game/world';
 
 const { blockers, landmarks } = createSchoolWorld();
@@ -57,7 +57,7 @@ describe('campus gameplay', () => {
   it('guides the player between consecutive mission stages', () => {
     const failures: string[] = [];
     const p = new Vector3(0, 0.15, 4);
-    for (const mission of missions)
+    for (const mission of campaign)
       for (const stop of itinerary(mission, landmarks)) {
         for (let i = 0; i < 220 && p.distanceTo(stop.at) > 1.5; i++) {
           const d = guide(p, stop.at).clone().sub(p);
@@ -78,11 +78,14 @@ describe('campus gameplay', () => {
   it('shortens the camera boom when backing into a wall', () => {
     expect(clearance(new Vector3(10, 2, -14), new Vector3(0, 0, -1), 6.5, blockers)).toBeLessThan(1.5);
   });
-  it('requires timing to score and permits retries', () => {
-    expect(onTarget(aimValue(0))).toBe(false);
-    expect(onTarget(aimValue(0.38))).toBe(true);
-    expect(onTarget(aimValue(0.72))).toBe(false);
-    expect(onTarget(aimValue(1.15))).toBe(true);
+  it('scores the direction and strength of a swipe independent of resolution', () => {
+    expect(flick(0, 100, 400, true).scored).toBe(true);
+    expect(flick(0, 40, 400, true).scored).toBe(false);
+    expect(flick(50, 100, 400, true).scored).toBe(false);
+    expect(flick(50, 100, 400, false).scored).toBe(true);
+    expect(flick(-100, 200, 800, false).scored).toBe(true);
+    expect(flick(0, 100, 400, false).scored).toBe(false);
+    expect(flick(25, 100, 400, true, true).scored).toBe(true);
   });
 });
 it('charges once for an affordable upgrade and loads previously owned gear', () => {
