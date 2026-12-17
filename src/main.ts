@@ -590,7 +590,9 @@ function doAction() {
     aim = -1;
     flight = 1;
     shotStart.copy(player.position);
-    shotStart.y += 1.8;
+    shotStart.y += shotEnd.x < 0 ? 2.12 : 0.32;
+    shotStart.x += 0.44;
+    if (shotEnd.x < 0) shotStart.z += 0.31;
     ball.position.copy(shotStart);
     ball.visible = true;
     if (!scored) shotEnd.z += shotEnd.x < 0 ? 1.55 : 5;
@@ -659,7 +661,7 @@ function beginShot(m: Mission) {
   else shotEnd.set(17, 1.4, 72);
   player.cameraYaw = Math.atan2(player.position.x - shotEnd.x, player.position.z - shotEnd.z);
   player.yaw = player.cameraYaw + Math.PI;
-  player.cameraPitch = 0.04;
+  player.cameraPitch = 0.1;
   wave = 0.75;
 }
 function updateActivity(dt: number) {
@@ -1153,6 +1155,7 @@ function updateHud(dt: number) {
   compass.hidden = !target && !shot;
   missionMarker.visible = !!target && !shot && !chaseTimer;
   if (shot) {
+    objective.textContent = flight ? 'Shot in flight' : (shotEnd.x < 0 ? 'Basketball' : 'Football') + ' · Timing';
     document.getElementById('bearing')!.textContent = '';
     document.getElementById('distance')!.textContent = flight ? '' : 'Shoot in the green';
     compass.hidden = !!flight;
@@ -1169,7 +1172,7 @@ function updateHud(dt: number) {
     directionTimer -= dt;
     if (directionTimer <= 0) {
       route = guide(p, target.at);
-      directionTimer = 0.28;
+      directionTimer = 0.18;
     }
     const dx = route.x - p.x,
       dz = route.z - p.z;
@@ -1239,16 +1242,26 @@ function updateNpcs(dt: number) {
 function updateCamera(dt: number, snap = false) {
   const p = player.position;
   cameraTarget.set(p.x, p.y + (player.crouching ? 1.21 : 1.63), p.z);
-  const tilt = player.cameraPitch;
+  // Frame the basket over the student's shoulder, away from their head and the gauge.
+  const shooting = aim >= 0 || flight > 0;
+  const tilt = shooting ? 0.39 : player.cameraPitch;
   cameraDirection.set(
     Math.sin(player.cameraYaw) * Math.cos(tilt),
     Math.sin(tilt),
     Math.cos(player.cameraYaw) * Math.cos(tilt),
   );
-  const wanted = clearance(cameraTarget, cameraDirection, 6.55, world.blockers);
+  if (shooting) {
+    cameraDirection.z += player.position.z > (shotEnd.x < 0 ? 8 : 72) ? -0.38 : 0.38;
+    cameraDirection.normalize();
+  }
+  const wanted = clearance(cameraTarget, cameraDirection, shooting ? 5.6 : 6.55, world.blockers);
   boom = snap ? wanted : Math.min(wanted, boom + dt * 6);
   cameraPosition.copy(cameraTarget).addScaledVector(cameraDirection, boom);
   camera.position.copy(cameraPosition);
+  if (shooting) {
+    cameraTarget.x += shotEnd.x < 0 ? 2 : 3;
+    cameraTarget.y += shotEnd.x < 0 ? 0.24 : 0.1;
+  }
   camera.lookAt(cameraTarget);
   playerGroup.visible = boom > 1.23;
   const fov = 58 + Math.max(0, player.speed - 4) * 1.6;

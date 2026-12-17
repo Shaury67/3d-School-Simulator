@@ -989,7 +989,7 @@ button:active {
   height: 23px;
   background: #e96248;
   left: 34vw;
-  bottom: 24%;
+  top: calc(var(--top) + 44px);
   border-radius: 14px;
   border: 3px solid var(--night);
 }
