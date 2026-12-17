@@ -152,6 +152,31 @@ export function createSchoolWorld() {
   sun.shadow.bias = -0.0002;
   scene.add(ambient, sun);
 
+  // Camera-centred sky. Reuse the day/night colours without extra light sources.
+  const skyDome = new T.Mesh(new T.SphereGeometry(235, 32, 16), new T.ShaderMaterial({
+    side: T.BackSide, depthWrite: false,
+    uniforms: {
+      horizon: { value: scene.fog.color },
+      zenith: { value: new T.Color(0x69c9ff) },
+    },
+    vertexShader: `
+      varying float elevation;
+      void main() {
+        elevation = normalize(position).y;
+        gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.);
+      }`,
+    fragmentShader: `
+      uniform vec3 horizon, zenith;
+      varying float elevation;
+      void main() {
+        vec3 top = zenith * vec3(.32, .68, 1.);
+        gl_FragColor = vec4(mix(horizon, top, smoothstep(.01, .60, elevation)), 1.);
+        #include <colorspace_fragment>
+      }`,
+  }));
+  skyDome.renderOrder = 10;
+  scene.add(skyDome);
+
   const sunOrb = new T.Mesh(
     new T.SphereGeometry(5.5, 16, 12),
     new T.MeshBasicMaterial({ color: 0xfff3a8, fog: false }),
@@ -195,21 +220,23 @@ export function createSchoolWorld() {
   }
   sky.bake(scene, false);
 
-  const clouds = new T.Group();
-  const cloudMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
-  const cloudGeo = new T.IcosahedronGeometry(1, 1);
+  // All 54 puffs rotate as one bank, so submit them in a single draw call.
+  const clouds = new T.InstancedMesh(
+    new T.IcosahedronGeometry(1, 1),
+    new T.MeshLambertMaterial({ color: 0xfffcf4 }),
+    54,
+  );
+  const puff = new T.Object3D();
   for (let i = 0; i < 18; i++) {
-    const cluster = new T.Group();
     const angle = (i / 18) * Math.PI * 2;
     const dist = 42 + (i % 4) * 20;
-    cluster.position.set(Math.cos(angle) * dist, 24 + (i % 5) * 3.5, 12 + Math.sin(angle) * dist);
     for (let j = -1; j <= 1; j++) {
-      const puff = new T.Mesh(cloudGeo, cloudMat);
-      puff.position.set(j * 3.2, j === 0 ? 0.9 : 0, (j % 2) * 0.6);
+      puff.position.set(Math.cos(angle) * dist + j * 3.2, 22 + (i % 5) * 3.5 + (j === 0 ? 0.9 : 0),
+        12 + Math.sin(angle) * dist + j * 0.6);
       puff.scale.set(j === 0 ? 4.4 : 3.1, j === 0 ? 2.5 : 1.7, 2.8);
-      cluster.add(puff);
+      puff.updateMatrix();
+      clouds.setMatrixAt(i * 3 + j + 1, puff.matrix);
     }
-    clouds.add(cluster);
   }
   scene.add(clouds);
 
@@ -247,6 +274,26 @@ export function createSchoolWorld() {
     roughness: 0.25,
     metalness: 0.15,
   });
+  // Paint the reflections once. The original emissive layer still lights up at dusk.
+  if (typeof document !== 'undefined') {
+    const glass = document.createElement('canvas');
+    glass.width = glass.height = 128;
+    const ctx = glass.getContext('2d')!;
+    const tint = ctx.createLinearGradient(0, 0, 0, 128);
+    tint.addColorStop(0, '#2564af');
+    tint.addColorStop(.65, '#78cdf7');
+    tint.addColorStop(1, '#bcecff');
+    ctx.fillStyle = tint;
+    ctx.fillRect(0, 0, 128, 128);
+    ctx.transform(1, 0, -.55, 1, 0, 0);
+    ctx.fillStyle = 'rgba(255,255,255,.43)';
+    ctx.fillRect(65, 0, 15, 128);
+    ctx.fillRect(86, 0, 5, 128);
+    ctx.fillRect(151, 0, 11, 128);
+    windowGlassMat.color.setHex(0xffffff);
+    windowGlassMat.map = new T.CanvasTexture(glass);
+    windowGlassMat.map.colorSpace = T.SRGBColorSpace;
+  }
   const windowPaneGeo = new T.PlaneGeometry(1.98, 2.1);
   const windowAt = (x: number, y: number, z: number) => {
     box(x, y, z, 2.54, 2.69, 0.22, cream);
@@ -627,6 +674,7 @@ export function createSchoolWorld() {
     sun,
     ambient,
     sunOrb,
+    skyDome,
     clouds,
     waterRings,
     flags,

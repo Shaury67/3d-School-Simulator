@@ -328,6 +328,9 @@ p {
 
 .menu-tools .cartoon-btn {
   flex: 1;
+  padding-inline: 6px;
+  white-space: nowrap;
+  font-size: clamp(13px, min(2vw, 3.6vh), 22px);
   height: clamp(42px, 9.2vh, 60px);
 }
 

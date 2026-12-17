@@ -331,7 +331,42 @@ world.scene.add(playerGroup);
 
 const coinGeometry = new THREE.CylinderGeometry(0.36, 0.36, 0.12, 14);
 coinGeometry.rotateX(Math.PI / 2);
-const gold = new THREE.MeshStandardMaterial({ color: 0xffcf24, emissive: 0x8a4800, roughness: 0.32, metalness: 0.45 });
+// Both sides of every coin share one tiny, offline star medallion.
+function coinFinish() {
+  const canvas = document.createElement('canvas');
+  canvas.width = canvas.height = 128;
+  const ctx = canvas.getContext('2d')!;
+  ctx.translate(64, 64);
+  const metal = ctx.createLinearGradient(-28, -60, 28, 60);
+  metal.addColorStop(0, '#fff7a0');
+  metal.addColorStop(.5, '#ffd72a');
+  metal.addColorStop(1, '#f48a0d');
+  ctx.fillStyle = '#a6490a';
+  ctx.fillRect(-64, -64, 128, 128);
+  for (const radius of [59, 48]) {
+    ctx.beginPath();
+    ctx.arc(0, 0, radius, 0, Math.PI * 2);
+    ctx.fillStyle = radius === 59 ? metal : '#eb8411';
+    ctx.fill();
+  }
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const radius = i % 2 ? 21 : 44;
+    const angle = i * Math.PI / 5;
+    ctx.lineTo(Math.sin(angle) * radius, -Math.cos(angle) * radius);
+  }
+  ctx.fillStyle = '#fff6a4';
+  ctx.fill();
+  const map = new THREE.CanvasTexture(canvas);
+  map.colorSpace = THREE.SRGBColorSpace;
+  // Keep the extruded edge gold without introducing a second material.
+  const uv = coinGeometry.getAttribute('uv');
+  for (let i = 0; i < uv.count; i++) {
+    if (Math.abs(coinGeometry.getAttribute('normal').getZ(i)) < .5) uv.setXY(i, .5, .92);
+  }
+  return new THREE.MeshBasicMaterial({ map });
+}
+const gold = coinFinish();
 const tokens = [
   [-4, 1],
   [4, -4],
@@ -1998,6 +2033,8 @@ function animate(timestamp?: number) {
       updateSave();
     }
   }
+  world.skyDome.position.copy(camera.position);
+  world.skyDome.material.uniforms.zenith!.value = world.scene.background;
   renderer.render(world.scene, camera);
 }
 
