@@ -9,7 +9,7 @@ npm ci
 npm run dev
 ```
 
-Open the Vite URL in a browser. The game has no runtime network or remote-asset requirement. Campus geometry, characters, labels, UI, and sound effects are generated locally. A WebGL-capable browser is required.
+Use Node.js 24 or newer. Open the Vite URL in a browser. The game has no runtime network or remote-asset requirement. Campus geometry, characters, labels, UI, and sound effects are generated locally. A WebGL-capable browser is required.
 
 **Controls:** WASD/arrow keys move, mouse drag rotates the camera, `E` interacts, `Space` jumps, `Shift` sprints, and `Escape` pauses. Touch devices use the on-screen joystick, right-side camera swipe, and action buttons. The minimap, mission board, bag, emote, pause, character, and settings interfaces are interactive.
 
