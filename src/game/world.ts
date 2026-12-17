@@ -4,15 +4,76 @@ export { createStudent } from './student';
 
 export type Blocker = { x: number; z: number; width: number; depth: number; bottom?: number; top?: number };
 export type Landmark = { name: string; position: T.Vector3; kind: 'building' | 'activity' | 'secret' };
+export type BouncePad = { position: T.Vector3; radius: number; mesh: T.Group };
+export type HideSpot = { name: string; position: T.Vector3 };
+export type PlayBall = { mesh: T.Mesh; home: T.Vector3; velocity: T.Vector3; radius: number };
 export type SchoolWorld = ReturnType<typeof createSchoolWorld>;
 
 const cream = 0xffefcf,
-  brick = 0xde6140,
-  trim = 0x21405d,
-  blue = 0x459ddd,
+  brick = 0xe36240,
+  trim = 0x203f5d,
+  blue = 0x439ee0,
   white = 0xfff9e9,
-  green = 0x128773;
+  green = 0x148c77;
 const point = (x: number, z: number, y = 0.15) => new T.Vector3(x, y, z);
+
+function makeGrassTexture(): T.CanvasTexture | null {
+  if (typeof document === 'undefined') return null;
+  const c = document.createElement('canvas');
+  c.width = 256;
+  c.height = 256;
+  const ctx = c.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = '#7ed15f';
+  ctx.fillRect(0, 0, 256, 256);
+  ctx.fillStyle = '#73c656';
+  for (let i = 0; i < 256; i += 64) ctx.fillRect(i, 0, 32, 256);
+  for (let i = 0; i < 140; i++) {
+    const x = (i * 73) % 256;
+    const y = (i * 137) % 256;
+    ctx.fillStyle = i % 7 === 0 ? '#a8e878' : i % 11 === 0 ? '#5fb048' : '#8bdd6a';
+    ctx.fillRect(x, y, 4, 2);
+    ctx.fillRect(x + 2, y - 2, 2, 4);
+  }
+  const tex = new T.CanvasTexture(c);
+  tex.colorSpace = T.SRGBColorSpace;
+  tex.wrapS = tex.wrapT = T.RepeatWrapping;
+  tex.repeat.set(34, 34);
+  return tex;
+}
+
+function makeChalkboard(scene: T.Scene, roomIndex: number, x: number, y: number, z: number) {
+  if (typeof document === 'undefined') return;
+  const c = document.createElement('canvas');
+  c.width = 512;
+  c.height = 200;
+  const ctx = c.getContext('2d');
+  if (!ctx) return;
+  ctx.fillStyle = '#156f5d';
+  ctx.fillRect(0, 0, 512, 200);
+  ctx.strokeStyle = '#c98845';
+  ctx.lineWidth = 14;
+  ctx.strokeRect(7, 7, 498, 186);
+  ctx.fillStyle = 'rgba(255,255,245,0.88)';
+  ctx.font = 'bold 34px sans-serif';
+  ctx.textAlign = 'center';
+  const lines = [
+    ['POP QUIZ: 2 + 2 = PIZZA!', 'NO PAPER PLANES!'],
+    ['SHHH! QUIET ZONE', 'RETURN OVERDUE BOOKS'],
+    ['CODE CLUB · LEVEL UP!', 'DO NOT HACK THE PC'],
+    ['H2O + FIZZ = BOOM!', 'WEAR SAFETY GOGGLES'],
+    ['TEACHERS ONLY!', 'STAFF COFFEE BREAK'],
+  ][roomIndex] ?? ['WILLOW CREEK HIGH', 'HAVE FUN!'];
+  ctx.fillText(lines[0]!, 256, 84);
+  ctx.fillStyle = '#ffe56b';
+  ctx.font = 'bold 26px sans-serif';
+  ctx.fillText(lines[1]!, 256, 138);
+  const map = new T.CanvasTexture(c);
+  map.colorSpace = T.SRGBColorSpace;
+  const board = new T.Mesh(new T.PlaneGeometry(6.3, 2.3), new T.MeshBasicMaterial({ map }));
+  board.position.set(x, y, z + 0.09);
+  scene.add(board);
+}
 
 function sign(
   scene: T.Scene,
@@ -22,23 +83,28 @@ function sign(
   z: number,
   w: number,
   h: number,
-  background = '#12436a',
+  background = '#13446d',
 ) {
   if (typeof document === 'undefined') return;
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
-  const ctx = canvas.getContext('2d')!;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return;
   ctx.fillStyle = background;
   ctx.fillRect(0, 0, 512, 128);
-  ctx.strokeStyle = '#ffcd54';
-  ctx.lineWidth = 5;
+  ctx.fillStyle = 'rgba(255,255,255,0.12)';
+  ctx.fillRect(10, 10, 492, 40);
+  ctx.strokeStyle = '#ffd54f';
+  ctx.lineWidth = 8;
   ctx.strokeRect(6, 6, 500, 116);
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#11223b';
+  ctx.font = '900 56px sans-serif';
+  ctx.fillText(title.toUpperCase(), 256, 72, 468);
   ctx.fillStyle = '#fffced';
-  ctx.font = '900 59px sans-serif';
-  ctx.fillText(title.toUpperCase(), 256, 68, 476);
+  ctx.fillText(title.toUpperCase(), 256, 66, 468);
   const map = new T.CanvasTexture(canvas);
   map.colorSpace = T.SRGBColorSpace;
   const panel = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map }));
@@ -46,48 +112,113 @@ function sign(
   scene.add(panel);
 }
 
+function makeBouncePad(scene: T.Scene, x: number, z: number): BouncePad {
+  const group = new T.Group();
+  group.position.set(x, 0.16, z);
+  const base = new T.Mesh(
+    new T.CylinderGeometry(1.15, 1.28, 0.22, 18),
+    new T.MeshStandardMaterial({ color: 0x203f5d, roughness: 0.6 }),
+  );
+  base.position.y = 0.11;
+  const cushion = new T.Mesh(
+    new T.CylinderGeometry(0.95, 1.0, 0.16, 18),
+    new T.MeshStandardMaterial({ color: 0xff4d79, emissive: 0x450b1d, roughness: 0.45 }),
+  );
+  cushion.name = 'pad-top';
+  cushion.position.y = 0.26;
+  const ring = new T.Mesh(
+    new T.TorusGeometry(0.62, 0.075, 8, 20),
+    new T.MeshBasicMaterial({ color: 0xffe44d }),
+  );
+  ring.rotation.x = Math.PI / 2;
+  ring.position.y = 0.35;
+  group.add(base, cushion, ring);
+  scene.add(group);
+  return { position: new T.Vector3(x, 0.15, z), radius: 1.25, mesh: group };
+}
+
 export function createSchoolWorld() {
   const scene = new T.Scene();
-  scene.background = new T.Color(0x6bc7ff);
-  scene.fog = new T.Fog(0xc5eaff, 47, 138);
-  const ambient = new T.HemisphereLight(0xfffaff, 0xc3d7ff, 1.72);
-  const sun = new T.DirectionalLight(0xffedc3, 2.03);
+  scene.background = new T.Color(0x69c9ff);
+  scene.fog = new T.Fog(0xc6ebff, 50, 148);
+
+  const ambient = new T.HemisphereLight(0xfffdf7, 0x9ac1f0, 1.65);
+  const sun = new T.DirectionalLight(0xffefc7, 2.2);
   sun.position.set(32, 52, 28);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, far: 180 });
-  sun.shadow.normalBias = 0.042;
+  Object.assign(sun.shadow.camera, { left: -56, right: 56, top: 56, bottom: -56, far: 190 });
+  sun.shadow.normalBias = 0.04;
   sun.shadow.bias = -0.0002;
   scene.add(ambient, sun);
+
+  const sunOrb = new T.Mesh(
+    new T.SphereGeometry(5.5, 16, 12),
+    new T.MeshBasicMaterial({ color: 0xfff3a8, fog: false }),
+  );
+  sunOrb.position.set(64, 78, -68);
+  scene.add(sunOrb);
+
   const landmarks: Landmark[] = [];
   const blockers: Blocker[] = [];
   const mark = (name: string, x: number, z: number, kind: Landmark['kind'] = 'activity', y = 0.15) =>
     landmarks.push({ name, position: point(x, z, y), kind });
   const solid = (x: number, z: number, width: number, depth: number, top = 5, bottom = 0) =>
     blockers.push({ x, z, width, depth, top, bottom });
+
   const s = new Shapes(true);
   const { box, oval, cylinder } = s;
   const wall = (x: number, z: number, w: number, d: number, h: number, c: number, y = 0) => {
     box(x, y + h / 2, z, w, h, d, c);
     solid(x, z, w, d, h + y, y);
   };
+
+  const grassTex = makeGrassTexture();
+  const groundMesh = new T.Mesh(
+    new T.PlaneGeometry(310, 310),
+    grassTex
+      ? new T.MeshStandardMaterial({ map: grassTex, roughness: 0.92, metalness: 0.0 })
+      : new T.MeshStandardMaterial({ color: 0x7ed15f, roughness: 0.92 }),
+  );
+  groundMesh.rotation.x = -Math.PI / 2;
+  groundMesh.position.y = 0;
+  groundMesh.receiveShadow = true;
+  scene.add(groundMesh);
+
   const sky = new Shapes();
-  sky.box(0, -0.12, 0, 310, 0.24, 310, 0x83cf66);
   for (let i = 0; i < 38; i++) {
     const a = i * 2.4;
     const x = Math.cos(a) * 87,
       z = 20 + Math.sin(a) * 107;
-    sky.oval(x, 0, z, 14, 10 + (i % 8), 18, 0x52a689);
-    sky.box(x * 0.93, 4, z * 0.93, 7, 13 + (i % 12), 8, i % 2 ? 0x99c9e5 : 0xaedee7);
-    for (let j = -1; j <= 1; j++) sky.oval(x * 0.83 + 5 * j, 16 + (i % 8), z * 0.76, 6, j ? 2 : 3.7, 4, 0xffffff);
+    sky.oval(x, 0, z, 15, 10 + (i % 8), 19, i % 3 === 0 ? 0x4ca183 : 0x56ae8c);
+    sky.box(x * 0.93, 4.5, z * 0.93, 7, 13 + (i % 12), 8, i % 2 ? 0x99cbe8 : 0xb3e2ec);
   }
   sky.bake(scene, false);
-  const path = 0xf5d5a1;
+
+  const clouds = new T.Group();
+  const cloudMat = new T.MeshStandardMaterial({ color: 0xffffff, roughness: 0.95, metalness: 0 });
+  const cloudGeo = new T.IcosahedronGeometry(1, 1);
+  for (let i = 0; i < 18; i++) {
+    const cluster = new T.Group();
+    const angle = (i / 18) * Math.PI * 2;
+    const dist = 42 + (i % 4) * 20;
+    cluster.position.set(Math.cos(angle) * dist, 24 + (i % 5) * 3.5, 12 + Math.sin(angle) * dist);
+    for (let j = -1; j <= 1; j++) {
+      const puff = new T.Mesh(cloudGeo, cloudMat);
+      puff.position.set(j * 3.2, j === 0 ? 0.9 : 0, (j % 2) * 0.6);
+      puff.scale.set(j === 0 ? 4.4 : 3.1, j === 0 ? 2.5 : 1.7, 2.8);
+      cluster.add(puff);
+    }
+    clouds.add(cluster);
+  }
+  scene.add(clouds);
+
+  const path = 0xf5d6a4;
   box(0, 0.045, 14, 10, 0.15, 92, path);
   box(0, 0.04, 0, 115, 0.14, 7.6, path);
-  box(0, 0.05, 27, 78, 0.18, 4, 0x697c91);
-  for (let i = -11; i <= 11; i++) box(i * 3.3, 0.15, 27, 1.85, 0.02, 0.15, cream);
-  for (let i = -5; i < 20; i++) box(0, 0.121, i * 3, 9.99, 0.008, 0.033, 0xd5b892);
+  box(0, 0.05, 27, 78, 0.18, 4, 0x64788f);
+  for (let i = -11; i <= 11; i++) box(i * 3.3, 0.156, 27, 1.85, 0.02, 0.16, cream);
+  for (let i = -5; i < 20; i++) box(0, 0.132, i * 3, 9.9, 0.012, 0.08, 0xd8ba92);
   for (const side of [-1, 1]) {
     box(5 * side, 0.106, 14, 0.3, 0.12, 92, cream);
     box(15 * side, 0.04, -11, 21, 0.126, 6, path);
@@ -99,7 +230,7 @@ export function createSchoolWorld() {
     }
     if (side === 1) for (const z of [-58, 98]) box(0, 0.8, z, 118, 1.6, 0.35, brick);
   }
-  // Two wings around the entrance. The stairs pass through a real gap on the east side.
+
   box(0, 0.06, -28, 50, 0.18, 25, 0xf8dfb1);
   wall(0, -40.5, 50, 0.5, 5, cream);
   for (const side of [-1, 1]) {
@@ -108,15 +239,26 @@ export function createSchoolWorld() {
     if (side < 0) wall(-22, -15.5, 6, 0.55, 5, brick);
     else wall(23.75, -15.5, 2.5, 0.55, 5, brick);
   }
+
+  const windowGlassMat = new T.MeshStandardMaterial({
+    color: 0x62b8ec,
+    emissive: 0xffc65c,
+    emissiveIntensity: 0.05,
+    roughness: 0.25,
+    metalness: 0.15,
+  });
+  const windowPaneGeo = new T.PlaneGeometry(1.98, 2.1);
   const windowAt = (x: number, y: number, z: number) => {
     box(x, y, z, 2.54, 2.69, 0.22, cream);
     box(x, y, z + 0.13, 2.23, 2.37, 0.08, trim);
-    box(x, y, z + 0.185, 2.04, 2.17, 0.05, 0x438fc2);
-    box(x, y + 0.56, z + 0.22, 2.02, 1, 0.03, 0x8ad5f8);
-    box(x, y, z + 0.25, 0.095, 2.2, 0.055, white);
-    box(x, y + 0.05, z + 0.25, 2.07, 0.09, 0.055, white);
+    const pane = new T.Mesh(windowPaneGeo, windowGlassMat);
+    pane.position.set(x, y, z + 0.19);
+    scene.add(pane);
+    box(x, y, z + 0.24, 0.095, 2.2, 0.055, white);
+    box(x, y + 0.05, z + 0.24, 2.07, 0.09, 0.055, white);
     box(x, y - 1.32, z + 0.18, 2.8, 0.18, 0.48, cream);
   };
+
   for (const side of [-1, 1]) {
     const x = side * 15;
     box(x, 7.5, -15.5, 20.3, 3.9, 0.55, brick);
@@ -129,16 +271,16 @@ export function createSchoolWorld() {
       if (side < 0 || i < 3) windowAt(wx, 2.72, -15.19);
       box(wx - 1.87 * side, 7.1, -15.13, 0.36, 4.24, 0.49, 0xe98958);
     }
-    for (const x of [4.65, 8.95]) {
-      wall(x * side, -13.93, 0.75, 0.86, 5, cream);
-      box(x * side, 0.57, -13.93, 1.04, 1.12, 1.08, trim);
-      box(x * side, 4.63, -13.93, 1.04, 0.42, 1.08, white);
+    for (const px of [4.65, 8.95]) {
+      wall(px * side, -13.93, 0.75, 0.86, 5, cream);
+      box(px * side, 0.57, -13.93, 1.04, 1.12, 1.08, trim);
+      box(px * side, 4.63, -13.93, 1.04, 0.42, 1.08, white);
     }
     for (let i = 0; i < 4; i++) {
-      const x = side * (5.9 + i * 0.7);
-      box(x, 1.68, -15.11, 0.66, 3, 0.3, i % 2 ? 0x2779c8 : 0x368de0);
-      box(x + 0.2, 1.6, -14.93, 0.068, 0.29, 0.06, cream);
-      for (let n = 0; n < 3; n++) box(x, 2.8 - n * 0.12, -14.94, 0.39, 0.046, 0.05, trim);
+      const lx = side * (5.9 + i * 0.7);
+      box(lx, 1.68, -15.11, 0.66, 3, 0.3, i % 2 ? 0x2679cd : 0x3893eb);
+      box(lx + 0.2, 1.6, -14.93, 0.068, 0.29, 0.06, cream);
+      for (let n = 0; n < 3; n++) box(lx, 2.8 - n * 0.12, -14.94, 0.39, 0.046, 0.05, trim);
     }
     box(side * 5.35, 7.35, -14.4, 1.26, 4.45, 0.15, 0x164c90);
     for (let j = 0; j < 2; j++) box(side * 5.35, 5.47 + j * 0.28, -14.31, 1.25, 0.13, 0.05, 0xffbd35);
@@ -152,24 +294,43 @@ export function createSchoolWorld() {
   box(0, 9.45, -15.4, 11, 0.37, 1.66, trim);
   sign(scene, 'Willow Creek High', 0, 4.67, -12.94, 9.2, 1.24);
   solid(0, -15, 20, 4, 5.55, 4.12);
-  // Bell tower and analogue clock.
+
   box(0, 11.65, -17, 5.4, 4.5, 5.4, brick);
   for (const x of [-2.49, 2.49]) box(x, 11.64, -14.21, 0.42, 4.55, 0.48, cream);
   box(0, 13.99, -17, 6.12, 0.45, 6.12, cream);
   const roof = new T.ConeGeometry(4.75, 3.25, 4);
   s.piece(roof, trim, 0, 15.76, -17, 1, 1, 1, 0, 0, Math.PI / 4);
+  roof.dispose();
   cylinder(0, 17.75, -17, 0.07, 2.2, trim);
-  box(0.91, 18.39, -17, 1.78, 0.93, 0.08, 0xffaf21);
+  const flags: T.Mesh[] = [];
+  const topFlag = new T.Mesh(
+    new T.BoxGeometry(1.85, 0.96, 0.08),
+    new T.MeshStandardMaterial({ color: 0xffb624, roughness: 0.6 }),
+  );
+  topFlag.position.set(0.95, 18.39, -17);
+  scene.add(topFlag);
+  flags.push(topFlag);
+
   cylinder(0, 11.65, -14.24, 1.9, 0.26, trim, Math.PI / 2);
   cylinder(0, 11.65, -14.06, 1.66, 0.17, white, Math.PI / 2);
   for (let n = 0; n < 12; n++) {
     const a = (n * Math.PI) / 6;
     box(Math.sin(a) * 1.41, 11.65 + Math.cos(a) * 1.41, -13.96, 0.09, 0.24, 0.045, trim, -a);
   }
-  box(-0.34, 11.49, -13.9, 0.85, 0.155, 0.08, trim, 0.45);
-  box(0.1, 12.16, -13.9, 0.135, 1.16, 0.08, trim, -0.18);
-  cylinder(0, 11.65, -13.8, 0.145, 0.12, brick, Math.PI / 2);
-  // Furnished rooms with a navigable centre aisle.
+  const handMat = new T.MeshStandardMaterial({ color: trim, roughness: 0.5 });
+  const clockHourHand = new T.Group();
+  clockHourHand.position.set(0, 11.65, -13.88);
+  const hourBar = new T.Mesh(new T.BoxGeometry(0.16, 0.88, 0.07), handMat);
+  hourBar.position.y = 0.36;
+  clockHourHand.add(hourBar);
+  const clockMinuteHand = new T.Group();
+  clockMinuteHand.position.set(0, 11.65, -13.84);
+  const minBar = new T.Mesh(new T.BoxGeometry(0.11, 1.24, 0.07), handMat);
+  minBar.position.y = 0.52;
+  clockMinuteHand.add(minBar);
+  scene.add(clockHourHand, clockMinuteHand);
+  cylinder(0, 11.65, -13.78, 0.16, 0.12, brick, Math.PI / 2);
+
   const rooms = ['Classroom', 'Library', 'Computer Lab', 'Science Lab', 'Staff Room'];
   for (const [i, name] of rooms.entries()) {
     const x = (i - 2) * 9.5;
@@ -179,6 +340,7 @@ export function createSchoolWorld() {
     box(x, 4.53, -28.4, 9.5, 0.55, 11.6, color);
     solid(x, -28.4, 9.5, 11.6, 4.82, 4.24);
     box(x, 2.26, -33.76, 6.5, 2.44, 0.15, green);
+    makeChalkboard(scene, i, x, 2.26, -33.76);
     sign(scene, name, x, 3.77, -22.44, 5.6, 1.15);
     mark(name, x, -25, 'building');
     for (const side of [-1, 1]) {
@@ -205,16 +367,17 @@ export function createSchoolWorld() {
           box(dx, 0.6, z + 0.81, 0.9, 0.95, 0.21, color);
           if (i === 2) {
             box(dx, 1.59, z, 1.24, 0.86, 0.19, trim);
-            box(dx, 1.6, z + 0.103, 1.05, 0.64, 0.022, blue);
+            box(dx, 1.6, z + 0.105, 1.05, 0.64, 0.025, 0x45d8ff);
           }
           if (i === 3) {
-            cylinder(dx, 1.39, z, 0.19, 0.49, green);
+            cylinder(dx, 1.39, z, 0.19, 0.49, j % 2 ? 0x39e58c : 0xff5a8a);
             cylinder(dx, 1.72, z, 0.11, 0.24, white);
           }
         }
     }
   }
   wall(23.75, -28.4, 0.31, 11.2, 4.25, cream);
+
   for (let n = 0; n < 16; n++) {
     const h = ((n + 1) * 4.2) / 16;
     box(20.65, h / 2, -8.5 - (n + 0.5) * 0.625, 3.52, h, 0.626, 0xd48d56);
@@ -229,6 +392,9 @@ export function createSchoolWorld() {
   wall(20.65, -18.38, 3.6, 0.23, 3.65, brick);
   box(20, 4.1, -20.73, 9.5, 0.48, 4.65, cream);
   solid(20, -20.73, 9.5, 4.65, 4.34, 3.85);
+  // Upper-floor guard railings beside the stair opening so players can't walk off the ledge.
+  wall(17.1, -18.52, 2.75, 0.22, 1.35, cream, 4.27);
+  wall(23.58, -18.52, 1.75, 0.22, 1.35, cream, 4.27);
   for (const x of [15.38, 24.64]) wall(x, -26.24, 0.32, 15.8, 4, cream, 4.27);
   wall(20, -34, 9.5, 0.5, 4, brick, 4.27);
   sign(scene, 'Study Hall', 20, 6.7, -33.7, 5, 1.35);
@@ -237,6 +403,7 @@ export function createSchoolWorld() {
   mark('Main Entrance', 0, -8);
   mark('East Corridor', 7.55, -13.72);
   mark('Secret Passage', -22, -10, 'secret');
+
   for (const side of [-1, 1])
     for (const [i, z] of [-22, 0, 17].entries()) {
       const x = 34 * side;
@@ -264,41 +431,73 @@ export function createSchoolWorld() {
       sign(scene, name, x, 4.42, z + depth / 2 + 0.54, 6.4, 1.45);
       if (i !== 1 || side === 1) mark(name, x, z + 2, name === 'Secret Room' ? 'secret' : 'building');
     }
-  // Basketball key, glass backboards and rims.
+
   box(-34, 0.15, 8, 15, 0.12, 7.5, 0x357eb6);
-  box(-34, 0.222, 8, 0.09, 0.02, 7.3, white);
+  box(-34, 0.23, 8, 0.1, 0.02, 7.3, white);
+  const rimGeo = new T.TorusGeometry(0.52, 0.065, 6, 20);
   for (const side of [-1, 1]) {
-    box(-34, 0.225, 8 + 3.54 * side, 14.7, 0.019, 0.09, white);
+    box(-34, 0.232, 8 + 3.54 * side, 14.7, 0.02, 0.1, white);
     const x = -34 + 6.9 * side;
-    box(x - side * 1.5, 0.221, 8, 3.1, 0.017, 3.1, 0xee7852);
+    box(x - side * 1.5, 0.226, 8, 3.1, 0.02, 3.1, 0xee7852);
     cylinder(x, 1.97, 8, 0.09, 3.6, trim);
     box(x, 3.6, 8, 0.16, 1.5, 2.6, white);
     box(x - 0.1 * side, 3.6, 8, 0.06, 0.88, 1.23, brick);
-    s.piece(new T.TorusGeometry(0.52, 0.065, 6, 20), 0xff5318, x - side * 0.64, 3.22, 8, 1, 1, 1, 0, Math.PI / 2);
+    s.piece(rimGeo, 0xff5318, x - side * 0.64, 3.22, 8, 1, 1, 1, 0, Math.PI / 2);
   }
+  rimGeo.dispose();
   mark('Basketball Court', -34, 8);
+
   box(0, 0.06, 72, 39, 0.15, 27, 0x48ad62);
-  for (let i = -4; i <= 4; i++) box(4 * i, 0.14, 72, 4, 0.018, 25, i % 2 ? 0x72bf54 : 0x5bb565);
-  box(0, 0.17, 72, 0.14, 0.03, 24, white);
-  s.piece(new T.TorusGeometry(4, 0.08, 4, 36), white, 0, 0.175, 72, 1, 1, 1, 0, Math.PI / 2);
+  for (let i = -4; i <= 4; i++) box(4 * i, 0.15, 72, 4, 0.02, 25, i % 2 ? 0x72bf54 : 0x5bb565);
+  box(0, 0.175, 72, 0.14, 0.03, 24, white);
+  const centerCircleGeo = new T.TorusGeometry(4, 0.08, 4, 36);
+  s.piece(centerCircleGeo, white, 0, 0.18, 72, 1, 1, 1, 0, Math.PI / 2);
+  centerCircleGeo.dispose();
   for (const f of [-1, 1]) {
-    box(17 * f, 0.17, 72, 0.17, 0.03, 24, white);
-    box(0, 0.17, 72 + 12 * f, 34, 0.03, 0.17, white);
+    box(17 * f, 0.175, 72, 0.17, 0.03, 24, white);
+    box(0, 0.175, 72 + 12 * f, 34, 0.03, 0.17, white);
     for (const z of [68, 76]) cylinder(17 * f, 1.6, z, 0.11, 3, white);
     box(17 * f, 3.1, 72, 0.21, 0.21, 8, white);
   }
   mark('Football Ground', 0, 72);
   mark('Parking Area', 0, 27);
+  const coneGeo = new T.ConeGeometry(0.36, 0.96, 9);
   for (let i = 0; i < 6; i++)
-    s.piece(new T.ConeGeometry(0.36, 0.96, 9), 0xfc7428, -12 + i * 4.8, 0.61, 27 + (i % 2 ? 1 : -1), 1, 1, 1);
-  // Fountain, planting and the tree-lined walk.
+    s.piece(coneGeo, 0xfc7428, -12 + i * 4.8, 0.61, 27 + (i % 2 ? 1 : -1), 1, 1, 1);
+  coneGeo.dispose();
+
   cylinder(0, 0.47, 43, 3.5, 0.78, cream);
   cylinder(0, 0.9, 43, 3.2, 0.15, 0x22bdee);
   cylinder(0, 1.68, 43, 0.46, 1.51, cream);
   cylinder(0, 2.4, 43, 1.65, 0.3, cream);
-  oval(0, 2.86, 43, 0.65, 0.73, 0.65, 0x46cbff);
   solid(0, 43, 6.45, 6.45, 1);
   mark('Garden', 0, 37);
+
+  const waterRings = new T.Group();
+  waterRings.position.set(0, 0.99, 43);
+  const ringMat = new T.MeshBasicMaterial({ color: 0xb6f2ff, transparent: true, opacity: 0.72 });
+  for (let i = 0; i < 3; i++) {
+    const r = new T.Mesh(new T.TorusGeometry(0.8 + i * 0.7, 0.045, 6, 24), ringMat);
+    r.rotation.x = Math.PI / 2;
+    waterRings.add(r);
+  }
+  const spout = new T.Mesh(
+    new T.IcosahedronGeometry(0.55, 1),
+    new T.MeshStandardMaterial({ color: 0x56d8ff, emissive: 0x117ca8, emissiveIntensity: 0.25, roughness: 0.2 }),
+  );
+  spout.position.y = 1.95;
+  waterRings.add(spout);
+  scene.add(waterRings);
+
+  const lamps: T.Mesh[] = [];
+  const lampBulbMat = new T.MeshStandardMaterial({
+    color: 0xfff4cd,
+    emissive: 0xffd263,
+    emissiveIntensity: 0.2,
+    roughness: 0.3,
+  });
+  const lampBulbGeo = new T.SphereGeometry(0.36, 12, 10);
+
   const tree = (x: number, z: number, k: number, pink = false) => {
     cylinder(x, 1.9 * k, z, 0.27 * k, 3.8 * k, 0x80402d);
     solid(x, z, 0.56 * k, 0.56 * k, 4 * k);
@@ -307,6 +506,7 @@ export function createSchoolWorld() {
       oval(x + j * 1.36 * k, (j ? 3.82 : 5.35) * k, z + 0.44 * j, 1.99 * k, 2.27 * k, 1.92 * k, shade[j + 1]!);
     }
   };
+
   for (const side of [-1, 1]) {
     for (let i = 0; i < 14; i++)
       tree(side * (50 + Math.sin(i) * 3), i * 10.5 - 49, 1.2 + (i % 4) * 0.15, i % 4 === 1);
@@ -331,11 +531,19 @@ export function createSchoolWorld() {
       const x = side * 5.38;
       cylinder(x, 2.09, z, 0.088, 4.2, trim);
       cylinder(x, 0.47, z, 0.21, 0.8, trim);
-      oval(x, 4.4, z, 0.345, 0.415, 0.345, 0xfff4cd);
+      const bulb = new T.Mesh(lampBulbGeo, lampBulbMat);
+      bulb.position.set(x, 4.4, z);
+      scene.add(bulb);
+      lamps.push(bulb);
       cylinder(x, 4.78, z, 0.33, 0.12, trim);
       box(x + side * 0.69, 3.56, z, 1.4, 0.065, 0.075, trim);
-      box(x + side * 0.75, 2.61, z, 1.07, 1.86, 0.08, z === 8 ? brick : 0x1866bf);
-      box(x + side * 0.75, 2.7, z + 0.05, 0.49, 0.49, 0.035, 0xffcf4b, 0.785);
+      const banner = new T.Mesh(
+        new T.BoxGeometry(1.07, 1.86, 0.08),
+        new T.MeshStandardMaterial({ color: z === 8 ? brick : 0x1866bf, roughness: 0.75 }),
+      );
+      banner.position.set(x + side * 0.75, 2.61, z);
+      scene.add(banner);
+      flags.push(banner);
     }
     for (const z of [6, 18, 36]) {
       const x = 16 * side;
@@ -347,6 +555,57 @@ export function createSchoolWorld() {
     for (let i = -4; i <= 4; i++) tree(i * 11, side < 0 ? -50 : 93, 1.35, i % 3 === 0);
   }
   s.bake(scene);
+
+  const petals = new T.InstancedMesh(
+    new T.PlaneGeometry(0.18, 0.12),
+    new T.MeshBasicMaterial({ color: 0xffc6d9, side: T.DoubleSide }),
+    36,
+  );
+  petals.frustumCulled = false;
+  scene.add(petals);
+
+  const bouncePads: BouncePad[] = [
+    makeBouncePad(scene, -22, 13),
+    makeBouncePad(scene, 14, 11),
+    makeBouncePad(scene, -11, 56),
+  ];
+
+  const playBalls: PlayBall[] = [];
+  const soccerMesh = new T.Mesh(
+    new T.IcosahedronGeometry(0.34, 1),
+    new T.MeshStandardMaterial({ color: 0xfffdf5, roughness: 0.45 }),
+  );
+  soccerMesh.position.set(-4, 0.49, 68);
+  soccerMesh.castShadow = true;
+  scene.add(soccerMesh);
+  playBalls.push({
+    mesh: soccerMesh,
+    home: new T.Vector3(-4, 0.49, 68),
+    velocity: new T.Vector3(),
+    radius: 0.34,
+  });
+
+  const hoopsMesh = new T.Mesh(
+    new T.IcosahedronGeometry(0.3, 1),
+    new T.MeshStandardMaterial({ color: 0xff701a, roughness: 0.5 }),
+  );
+  hoopsMesh.position.set(-32, 0.51, 9.5);
+  hoopsMesh.castShadow = true;
+  scene.add(hoopsMesh);
+  playBalls.push({
+    mesh: hoopsMesh,
+    home: new T.Vector3(-32, 0.51, 9.5),
+    velocity: new T.Vector3(),
+    radius: 0.3,
+  });
+
+  const hideSpots: HideSpot[] = [
+    { name: 'East Blue Lockers', position: point(7.2, -13.9) },
+    { name: 'West Blue Lockers', position: point(-7.2, -13.9) },
+    { name: 'Garden Hedge', position: point(-6.4, 37.5) },
+    { name: 'Courtyard Bush', position: point(6.4, 15.0) },
+  ];
+
   const npcWaypoints = [
     point(-1.5, -8.75),
     point(-17, -10),
@@ -359,7 +618,28 @@ export function createSchoolWorld() {
     point(17, 0),
     point(14, -10),
   ];
-  return { scene, landmarks, blockers, npcWaypoints, sun, ambient };
+
+  return {
+    scene,
+    landmarks,
+    blockers,
+    npcWaypoints,
+    sun,
+    ambient,
+    sunOrb,
+    clouds,
+    waterRings,
+    flags,
+    clockHourHand,
+    clockMinuteHand,
+    lamps,
+    lampBulbMat,
+    windowGlassMat,
+    petals,
+    bouncePads,
+    playBalls,
+    hideSpots,
+  };
 }
 
 export function floorHeight(p: T.Vector3) {
@@ -368,6 +648,7 @@ export function floorHeight(p: T.Vector3) {
   if (p.x < -26.5 && p.x > -41.5 && p.z > 4.3 && p.z < 11.75) return 0.21;
   return 0.15;
 }
+
 export function resolveCollision(p: T.Vector3, blockers: Blocker[], r = 0.55) {
   p.x = T.MathUtils.clamp(p.x, -58, 58);
   p.z = T.MathUtils.clamp(p.z, -57, 97);
@@ -383,7 +664,6 @@ export function resolveCollision(p: T.Vector3, blockers: Blocker[], r = 0.55) {
   }
 }
 
-// Test the camera boom against simple volumes, never the avatar or rendered triangles.
 const ray = new T.Ray(),
   hit = new T.Vector3(),
   bounds = new T.Box3();

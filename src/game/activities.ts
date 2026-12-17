@@ -3,26 +3,152 @@ import { type Landmark, type Blocker } from './world';
 import type { Mission } from './progression';
 
 export type Stop = { at: Vector3; label: string; verb: string };
+export type TaskType = 'prank_rig' | 'lockpick' | 'craft_task' | 'stealth_sneak' | 'shot' | 'race' | 'chase';
+export type PrankFx = 'confetti' | 'bubbles' | 'stink' | 'paint' | 'sparks' | 'bell';
+export type TaskMeta = {
+  type: TaskType;
+  prompt: string;
+  hits: number;
+  speed: number;
+  fx: PrankFx;
+  risk: boolean;
+};
+
 const stop = (x: number, z: number, label: string, verb = 'Pick up', y = 0.15): Stop => ({
   at: new Vector3(x, y, z),
   label,
   verb,
 });
+
 const pickups: Record<number, Stop> = {
   3: stop(-4, -18, 'Dropped notebook'),
+  5: stop(-2.5, 21, 'Super bubble soap'),
   7: stop(9, 71, 'Practice ball'),
-  17: stop(-10.8, -30, 'Bookmark'),
+  12: stop(-13, -19, 'Confetti popper'),
+  13: stop(13, -11, 'Blank hall pass'),
+  17: stop(-10.8, -30, 'Golden bookmark'),
+  20: stop(-3.5, 31, 'Tiny party hat'),
   22: stop(-23, -10, 'Lunch tray'),
-  24: stop(-12, -19, 'Chalk box'),
+  24: stop(-12, -19, 'Glitter chalk box'),
   26: stop(-16, 27, 'Bicycle bell'),
+  29: stop(-4.5, -18, 'Whoopee cushion'),
   32: stop(18, 8, 'Pom-pom'),
   35: stop(9.5, -30, 'Lab coat'),
+  37: stop(-24, -12, 'Streamer cannon'),
   40: stop(20.6, -19.6, 'Stair sticker', 'Pick up', 4.34),
   43: stop(2, 28, 'Lunchbox'),
-  47: stop(12, -10, 'Pennant'),
+  47: stop(12, -10, 'School pennant'),
 };
+
 export const isShot = (id: number) => id === 6 || id === 39;
 export const isRace = (id: number) => [18, 23, 31, 44].includes(id);
+
+export function missionTaskType(m: Mission): TaskType {
+  if (isShot(m.id)) return 'shot';
+  if (isRace(m.id)) return 'race';
+  if (m.kind === 'chase') return 'chase';
+  if (m.kind === 'reach') return 'stealth_sneak';
+  if (m.kind === 'prank') return 'prank_rig';
+  if (m.kind === 'secret') return 'lockpick';
+  return 'craft_task';
+}
+
+export function taskMeta(m: Mission): TaskMeta {
+  const type = missionTaskType(m);
+  if (type === 'prank_rig') {
+    const fxMap: Record<number, PrankFx> = {
+      4: 'paint',
+      5: 'bubbles',
+      10: 'sparks',
+      12: 'confetti',
+      14: 'paint',
+      16: 'stink',
+      20: 'confetti',
+      21: 'confetti',
+      25: 'stink',
+      28: 'paint',
+      29: 'stink',
+      33: 'paint',
+      34: 'bubbles',
+      37: 'confetti',
+      45: 'paint',
+    };
+    const promptMap: Record<number, string> = {
+      4: 'REWRITE THE MENU!',
+      5: 'POUR BUBBLE SOAP!',
+      10: 'HACK THE MONITORS!',
+      12: 'RIG CONFETTI TRAP!',
+      14: 'DRAW MUSTACHE!',
+      16: 'SWAP RUBBER CHALK!',
+      20: 'CROWN THE GNOME!',
+      21: 'LAUNCH PAPER STORM!',
+      25: 'SWAP THE CLIPBOARD!',
+      28: 'FAKE SNOW FORECAST!',
+      29: 'PLANT WHOOPEE CUSHION!',
+      33: 'SLAP MASCOT STICKER!',
+      34: 'CRANK SPRINKLER VALVE!',
+      37: 'LOAD STREAMER CANNON!',
+      45: 'STICKER-BOMB BOARD!',
+    };
+    return {
+      type,
+      prompt: promptMap[m.id] ?? 'RIG THE PRANK!',
+      hits: 3,
+      speed: 3.35 + (m.id % 4) * 0.28,
+      fx: fxMap[m.id] ?? 'confetti',
+      risk: true,
+    };
+  }
+  if (type === 'lockpick') {
+    return {
+      type,
+      prompt: m.id === 2 ? 'CRACK LOCKER DIAL!' : m.id === 50 ? 'UNLOCK CHAOS VAULT!' : 'CRACK SECRET LOCK!',
+      hits: 3,
+      speed: 3.5 + (m.id % 3) * 0.35,
+      fx: 'sparks',
+      risk: m.id >= 20,
+    };
+  }
+  if (type === 'craft_task') {
+    const prompts: Record<number, string> = {
+      1: 'HIGH-FIVE ON BEAT!',
+      3: 'SLIP NOTEBOOK ON PILE!',
+      7: 'CHARGE ROCKET KICK!',
+      9: 'MIX FIZZING BEAKER!',
+      11: 'RING EARLY RECESS!',
+      13: 'STAMP HALL PASS!',
+      17: 'STASH BOOKMARK!',
+      22: 'STACK TRAY TOWER!',
+      24: 'DUST THE ERASER!',
+      26: 'JAM BIKE BELL SOLO!',
+      32: 'PUMP UP THE CROWD!',
+      35: 'TRIGGER FOAM VOLCANO!',
+      36: 'HIT THE SYNTH BEATS!',
+      40: 'TAG THE STAIR LANDING!',
+      43: 'DELIVER LUNCHBOX!',
+      47: 'HOIST THE PENNANT!',
+      48: 'LAND THE PUNCHLINE!',
+      49: 'SMASH DISMISSAL BELL!',
+    };
+    return {
+      type,
+      prompt: prompts[m.id] ?? 'COMPLETE THE TASK!',
+      hits: m.id === 1 ? 2 : 3,
+      speed: 3.0 + (m.id % 3) * 0.25,
+      fx: m.id === 11 || m.id === 49 ? 'bell' : m.id === 35 ? 'bubbles' : 'confetti',
+      risk: false,
+    };
+  }
+  return {
+    type,
+    prompt: type === 'stealth_sneak' ? 'CROUCH & STAY HIDDEN!' : 'GO!',
+    hits: 1,
+    speed: 3.5,
+    fx: 'confetti',
+    risk: type === 'stealth_sneak',
+  };
+}
+
 export function itinerary(m: Mission, places: Landmark[]): Stop[] {
   const base = places.find((p) => p.name === m.target)!;
   const verb =
@@ -35,17 +161,15 @@ export function itinerary(m: Mission, places: Landmark[]): Stop[] {
           : m.kind === 'prank'
             ? 'Prank'
             : m.kind === 'secret'
-              ? 'Search'
+              ? 'Crack'
               : m.kind === 'collect'
-                ? 'Deliver'
+                ? 'Finish'
                 : m.id === 1
-                  ? 'Greet'
-                  : m.id === 2
-                    ? 'Open'
-                    : 'Use';
+                  ? 'High-5'
+                  : 'Do Task';
   const goal = { at: base.position, label: base.name, verb };
   if (pickups[m.id]) return [pickups[m.id]!, goal];
-  if (m.id === 50) return [stop(0, 37, 'Garden clue', 'Search'), stop(-19, -25, 'Class clue', 'Search'), goal];
+  if (m.id === 50) return [stop(0, 37, 'Garden clue', 'Inspect'), stop(-19, -25, 'Class clue', 'Inspect'), goal];
   const races: Record<number, number[][]> = {
     18: [
       [-14, 62],
@@ -82,17 +206,17 @@ export function itinerary(m: Mission, places: Landmark[]): Stop[] {
     ];
   return [goal];
 }
+
 export function aimValue(seconds: number) {
   return 0.5 - 0.5 * Math.cos(seconds * 4.1);
 }
 export const onTarget = (value: number, boost = false) => Math.abs(value - 0.5) <= (boost ? 0.24 : 0.16);
 
-// Use the same collision data for campus directions and prefect navigation.
-// Cache a walkable grid, then follow only the visible corners of the shortest path.
 const width = 117,
   size = width * 155;
 const index = (x: number, z: number) => (Math.round(z) + 57) * width + Math.round(x) + 58;
 const fromIndex = (i: number) => new Vector3((i % width) - 58, 0.15, Math.floor(i / width) - 57);
+
 export function campusGuide(blocks: Blocker[]) {
   const cells = new Uint8Array(size);
   for (const b of blocks) {
@@ -105,7 +229,7 @@ export function campusGuide(blocks: Blocker[]) {
   }
   const queue = new Int32Array(size),
     parent = new Int32Array(size);
-  // Expand each wall by the actor radius for line-of-sight shortcuts.
+
   function visible(a: Vector3, b: Vector3) {
     const dx = b.x - a.x || 1e-8,
       dz = b.z - a.z || 1e-8;
@@ -119,6 +243,7 @@ export function campusGuide(blocks: Blocker[]) {
     }
     return true;
   }
+
   return function guide(a: Vector3, b: Vector3) {
     const onStairs = Math.abs(a.x - 20.65) < 1.85 && a.z <= -8.5 && a.z >= -18.55;
     if (b.y > 3) {
