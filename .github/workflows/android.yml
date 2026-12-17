@@ -1,0 +1,94 @@
+name: Build School Simulator 3D
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Test and web build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - run: npm run build
+      - uses: actions/upload-artifact@v4
+        with:
+          name: school-simulator-web
+          path: dist/
+          if-no-files-found: error
+
+  android:
+    name: Android APK
+    needs: verify
+    runs-on: ubuntu-latest
+    permissions:
+      contents: ${{ startsWith(github.ref, 'refs/tags/') && 'write' || 'read' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+          cache: gradle
+      - uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37 build-tools;37.0.0'
+      - run: npm ci
+      - run: npm run build
+      - run: npx cap sync android
+      - run: cd android && ./gradlew --no-daemon assembleDebug
+      - name: Prepare debug APK and checksum
+        run: |
+          VERSION="${GITHUB_REF_NAME}"
+          if [[ "$GITHUB_REF_TYPE" != "tag" ]]; then VERSION="${GITHUB_SHA::7}-debug"; fi
+          mkdir -p release
+          cp android/app/build/outputs/apk/debug/app-debug.apk "release/School-Simulator-3D-${VERSION}.apk"
+          sha256sum "release/School-Simulator-3D-${VERSION}.apk" > "release/School-Simulator-3D-${VERSION}.apk.sha256"
+      - name: Configure release signing
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [[ -z "$ANDROID_KEYSTORE_BASE64" || -z "$ANDROID_KEYSTORE_PASSWORD" || -z "$ANDROID_KEY_ALIAS" || -z "$ANDROID_KEY_PASSWORD" ]]; then
+            echo "Signing secrets are incomplete; publishing the debug APK only."
+            exit 0
+          fi
+          echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.keystore"
+          cd android
+          ./gradlew --no-daemon assembleRelease \
+            -Pandroid.injected.signing.store.file="$RUNNER_TEMP/release.keystore" \
+            -Pandroid.injected.signing.store.password="$ANDROID_KEYSTORE_PASSWORD" \
+            -Pandroid.injected.signing.key.alias="$ANDROID_KEY_ALIAS" \
+            -Pandroid.injected.signing.key.password="$ANDROID_KEY_PASSWORD"
+          cp app/build/outputs/apk/release/app-release.apk "../release/School-Simulator-3D-${GITHUB_REF_NAME}.apk"
+          cd ..
+          sha256sum "release/School-Simulator-3D-${GITHUB_REF_NAME}.apk" > "release/School-Simulator-3D-${GITHUB_REF_NAME}.apk.sha256"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: school-simulator-apk-${{ github.ref_name }}
+          path: release/*
+          if-no-files-found: error
+      - name: Publish tagged APK release
+        if: startsWith(github.ref, 'refs/tags/')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" release/* --title "School Simulator 3D ${GITHUB_REF_NAME}" --notes "Android APK build for School Simulator 3D. Verify the SHA-256 file before installing."
