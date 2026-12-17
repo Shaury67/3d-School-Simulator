@@ -32,7 +32,7 @@ cd android
 ./gradlew assembleDebug
 ```
 
-Install the debug APK at `android/app/build/outputs/apk/debug/app-debug.apk`. Local Android builds require Android SDK Platform 35, build tools, and JDK 21. `npx cap add android` creates the native project if it is not present.
+Install the debug APK at `android/app/build/outputs/apk/debug/app-debug.apk`. Local Android builds require Android SDK Platform 36, build tools, and JDK 21. `npx cap add android` creates the native project if it is not present.
 
 ### Signed releases
 
