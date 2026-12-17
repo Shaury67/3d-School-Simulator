@@ -1,398 +1,398 @@
-import * as THREE from 'three';
+import * as T from 'three';
+import { Shapes } from './geometry';
+export { createStudent } from './student';
 
-export type Landmark = { name: string; position: THREE.Vector3; kind: 'building' | 'activity' | 'secret' };
-export type Blocker = { x: number; z: number; width: number; depth: number };
+export type Blocker = { x: number; z: number; width: number; depth: number; bottom?: number; top?: number };
+export type Landmark = { name: string; position: T.Vector3; kind: 'building' | 'activity' | 'secret' };
+export type SchoolWorld = ReturnType<typeof createSchoolWorld>;
 
-const colors = {
-  grass: 0x7dbb77,
-  path: 0xd9d3be,
-  wall: 0xffe6bd,
-  roof: 0xcf7454,
-  trim: 0x4c647c,
-  accent: 0xf2bc59,
-};
+const cream = 0xffefcf,
+  brick = 0xde6140,
+  trim = 0x21405d,
+  blue = 0x459ddd,
+  white = 0xfff9e9,
+  green = 0x128773;
+const point = (x: number, z: number, y = 0.15) => new T.Vector3(x, y, z);
 
-function box(
-  parent: THREE.Object3D,
-  size: [number, number, number],
-  position: [number, number, number],
-  color: THREE.ColorRepresentation,
-  options: { roughness?: number; transparent?: boolean; opacity?: number } = {},
-): THREE.Mesh {
-  const material = new THREE.MeshStandardMaterial({ color, roughness: options.roughness ?? 0.82 });
-  if (options.transparent !== undefined) material.transparent = options.transparent;
-  if (options.opacity !== undefined) material.opacity = options.opacity;
-  const mesh = new THREE.Mesh(new THREE.BoxGeometry(...size), material);
-  mesh.position.set(...position);
-  mesh.castShadow = true;
-  mesh.receiveShadow = true;
-  parent.add(mesh);
-  return mesh;
-}
-
-function flatLabel(parent: THREE.Object3D, text: string, position: [number, number, number], color = '#17334b'): void {
+function sign(
+  scene: T.Scene,
+  title: string,
+  x: number,
+  y: number,
+  z: number,
+  w: number,
+  h: number,
+  background = '#12436a',
+) {
+  if (typeof document === 'undefined') return;
   const canvas = document.createElement('canvas');
   canvas.width = 512;
   canvas.height = 128;
-  const context = canvas.getContext('2d');
-  if (!context) return;
-  context.fillStyle = '#fff4d8';
-  context.fillRect(0, 0, canvas.width, canvas.height);
-  context.strokeStyle = '#d6a85d';
-  context.lineWidth = 9;
-  context.strokeRect(5, 5, canvas.width - 10, canvas.height - 10);
-  context.fillStyle = color;
-  context.font = 'bold 42px system-ui, sans-serif';
-  context.textAlign = 'center';
-  context.textBaseline = 'middle';
-  context.fillText(text.toUpperCase(), canvas.width / 2, canvas.height / 2, 470);
-  const texture = new THREE.CanvasTexture(canvas);
-  const sign = new THREE.Mesh(
-    new THREE.PlaneGeometry(5.4, 1.35),
-    new THREE.MeshBasicMaterial({ map: texture, side: THREE.DoubleSide }),
-  );
-  sign.position.set(...position);
-  parent.add(sign);
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = background;
+  ctx.fillRect(0, 0, 512, 128);
+  ctx.strokeStyle = '#ffcd54';
+  ctx.lineWidth = 5;
+  ctx.strokeRect(6, 6, 500, 116);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#fffced';
+  ctx.font = '900 59px sans-serif';
+  ctx.fillText(title.toUpperCase(), 256, 68, 476);
+  const map = new T.CanvasTexture(canvas);
+  map.colorSpace = T.SRGBColorSpace;
+  const panel = new T.Mesh(new T.PlaneGeometry(w, h), new T.MeshBasicMaterial({ map }));
+  panel.position.set(x, y, z);
+  scene.add(panel);
 }
 
-function tree(parent: THREE.Object3D, x: number, z: number, scale = 1): void {
-  const trunk = new THREE.Mesh(
-    new THREE.CylinderGeometry(0.23 * scale, 0.34 * scale, 2.2 * scale, 7),
-    new THREE.MeshStandardMaterial({ color: 0x805034, roughness: 1 }),
-  );
-  trunk.position.set(x, 1.1 * scale, z);
-  parent.add(trunk);
-  const crown = new THREE.Mesh(
-    new THREE.IcosahedronGeometry(1.45 * scale, 1),
-    new THREE.MeshStandardMaterial({ color: [0x4f9767, 0x6daa71, 0x47855e][Math.floor(Math.random() * 3)], roughness: 0.95 }),
-  );
-  crown.position.set(x, 3 * scale, z);
-  crown.castShadow = true;
-  parent.add(crown);
-}
-
-function bench(parent: THREE.Object3D, x: number, z: number, rotation = 0): void {
-  const group = new THREE.Group();
-  group.position.set(x, 0, z);
-  group.rotation.y = rotation;
-  box(group, [2.4, 0.16, 0.7], [0, 0.72, 0], 0x95653b);
-  box(group, [2.4, 0.62, 0.14], [0, 1.06, -0.29], 0xa97745);
-  for (const dx of [-0.88, 0.88]) box(group, [0.14, 0.68, 0.14], [dx, 0.36, 0], 0x445462);
-  parent.add(group);
-}
-
-function classroom(parent: THREE.Object3D, x: number, z: number, label: string, tint: number): void {
-  const width = 8.5;
-  const depth = 11;
-  box(parent, [width, 0.22, depth], [x, 0.11, z], 0xf0dfbf);
-  box(parent, [width, 4.2, 0.35], [x, 2.1, z - depth / 2], colors.wall);
-  box(parent, [0.35, 4.2, depth], [x - width / 2, 2.1, z], colors.wall);
-  box(parent, [0.35, 4.2, depth], [x + width / 2, 2.1, z], colors.wall);
-  box(parent, [width, 0.55, depth], [x, 4.5, z], colors.roof);
-  for (const wx of [-2.7, 2.7]) {
-    box(parent, [1.65, 1.45, 0.12], [x + wx, 2.6, z - depth / 2 + 0.25], 0x83cbe0);
-    box(parent, [1.8, 0.08, 0.16], [x + wx, 3.34, z - depth / 2 + 0.2], 0xffffff);
-  }
-  box(parent, [2.7, 1.2, 0.14], [x, 2.1, z + depth / 2 - 0.35], 0x397d78);
-  for (let row = 0; row < 2; row++) {
-    for (let col = -1; col <= 1; col++) {
-      const deskX = x + col * 2.15;
-      const deskZ = z + 0.1 + row * 2.5;
-      box(parent, [1.25, 0.16, 0.85], [deskX, 0.9, deskZ], tint);
-      box(parent, [0.12, 0.72, 0.12], [deskX - 0.45, 0.43, deskZ - 0.28], 0x485767);
-      box(parent, [0.12, 0.72, 0.12], [deskX + 0.45, 0.43, deskZ - 0.28], 0x485767);
-      box(parent, [0.12, 0.72, 0.12], [deskX - 0.45, 0.43, deskZ + 0.28], 0x485767);
-      box(parent, [0.12, 0.72, 0.12], [deskX + 0.45, 0.43, deskZ + 0.28], 0x485767);
-    }
-  }
-  flatLabel(parent, label, [x, 2.7, z - depth / 2 + 0.34]);
-}
-
-function buildingShell(parent: THREE.Object3D, x: number, z: number, width: number, depth: number, label: string, color = colors.wall): void {
-  box(parent, [width, 0.25, depth], [x, 0.12, z], 0xe7d8bd);
-  box(parent, [width, 5.2, 0.45], [x, 2.6, z - depth / 2], color);
-  box(parent, [0.45, 5.2, depth], [x - width / 2, 2.6, z], color);
-  box(parent, [0.45, 5.2, depth], [x + width / 2, 2.6, z], color);
-  box(parent, [width, 0.5, depth], [x, 5.25, z], colors.roof);
-  flatLabel(parent, label, [x, 2.9, z - depth / 2 + 0.26]);
-  for (let wx = -width / 2 + 1.5; wx < width / 2 - 1; wx += 3) {
-    box(parent, [1.15, 1.4, 0.09], [x + wx, 3.9, z - depth / 2 + 0.27], 0x86c8dd);
-    box(parent, [1.28, 0.08, 0.12], [x + wx, 4.62, z - depth / 2 + 0.23], 0xffffff);
-  }
-}
-
-function roomInterior(parent: THREE.Object3D, x: number, z: number, furnishing: string): void {
-  if (furnishing === 'library') {
-    for (const dx of [-2.5, 0, 2.5]) {
-      box(parent, [0.35, 2.7, 5], [x + dx, 1.4, z], 0x886141);
-      for (let shelf = 0; shelf < 4; shelf++) {
-        box(parent, [0.4, 0.08, 4.6], [x + dx, 0.48 + shelf * 0.63, z], 0xc49b61);
-        for (let book = -2; book <= 2; book++) box(parent, [0.2, 0.42, 0.48], [x + dx + 0.22, 0.73 + shelf * 0.63, z + book * 0.78], [0xd96855, 0x65a39b, 0xe6b84f][(book + shelf + 8) % 3]);
-      }
-    }
-  } else if (furnishing === 'cafeteria') {
-    for (const dx of [-2, 2]) {
-      for (const dz of [-2, 2]) {
-        box(parent, [2.1, 0.15, 1.2], [x + dx, 0.95, z + dz], 0xd87e50);
-        for (const legX of [-0.8, 0.8]) box(parent, [0.1, 0.9, 0.1], [x + dx + legX, 0.45, z + dz], 0x526576);
-      }
-    }
-    box(parent, [6, 1, 0.5], [x, 0.5, z + 4.7], 0x9e6745);
-  } else if (furnishing === 'office') {
-    box(parent, [2.2, 0.2, 1.1], [x, 1, z + 3], 0x805c3c);
-    box(parent, [1.7, 0.35, 0.95], [x, 0.38, z + 1.1], 0x7154a0);
-    for (const dx of [-2.5, 2.5]) box(parent, [1.3, 0.8, 1.3], [x + dx, 0.4, z - 2], 0x4f9a99);
-  } else {
-    for (const dx of [-2.7, 2.7]) box(parent, [0.12, 1.7, 0.18], [x + dx, 0.88, z + 2.7], 0x62798b);
-    box(parent, [4.6, 0.18, 0.2], [x, 1.45, z + 2.7], 0x8799a6);
-  }
-}
-
-export type SchoolWorld = {
-  scene: THREE.Scene;
-  landmarks: Landmark[];
-  blockers: Blocker[];
-  npcWaypoints: THREE.Vector3[];
-  interactive: Array<{ name: string; position: THREE.Vector3; kind: MissionKindLike }>;
-};
-
-type MissionKindLike = 'collect' | 'interact' | 'prank' | 'competition' | 'secret' | 'chase';
-
-export function createSchoolWorld(): SchoolWorld {
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x9dd4e5);
-  scene.fog = new THREE.Fog(0x9dd4e5, 85, 210);
-  const landmarks: Landmark[] = [];
-  const blockers: Blocker[] = [];
-  const interactive: SchoolWorld['interactive'] = [];
-  const addLandmark = (name: string, x: number, z: number, kind: Landmark['kind'] = 'activity') => {
-    landmarks.push({ name, position: new THREE.Vector3(x, 0, z), kind });
-  };
-
-  const ambient = new THREE.HemisphereLight(0xe9f7ff, 0x617a5f, 2.05);
-  scene.add(ambient);
-  const sun = new THREE.DirectionalLight(0xffedcb, 3.15);
-  sun.position.set(-34, 55, 28);
+export function createSchoolWorld() {
+  const scene = new T.Scene();
+  scene.background = new T.Color(0x6bc7ff);
+  scene.fog = new T.Fog(0xc5eaff, 47, 138);
+  const ambient = new T.HemisphereLight(0xfffaff, 0xc3d7ff, 1.72);
+  const sun = new T.DirectionalLight(0xffedc3, 2.03);
+  sun.position.set(32, 52, 28);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
-  sun.shadow.camera.left = -85;
-  sun.shadow.camera.right = 85;
-  sun.shadow.camera.top = 85;
-  sun.shadow.camera.bottom = -85;
-  sun.shadow.normalBias = 0.03;
-  scene.add(sun);
-  const ground = new THREE.Mesh(new THREE.PlaneGeometry(220, 220), new THREE.MeshStandardMaterial({ color: colors.grass, roughness: 1 }));
-  ground.rotation.x = -Math.PI / 2;
-  ground.receiveShadow = true;
-  scene.add(ground);
-
-  box(scene, [116, 0.09, 8], [0, 0.06, 0], colors.path);
-  box(scene, [10, 0.1, 112], [0, 0.08, -6], colors.path);
-  box(scene, [78, 0.08, 4], [0, 0.07, -48], colors.path);
-  box(scene, [62, 0.08, 3], [0, 0.07, 27], 0x777e82);
-  for (let i = -7; i <= 7; i++) box(scene, [0.22, 0.04, 2.1], [i * 3.4, 0.15, 27], 0xf2e5ad);
-
-  // The main school has a walk-through front corridor and separately furnished rooms.
-  box(scene, [50, 0.2, 25], [0, 0.1, -28], 0xf1dfbd);
-  box(scene, [0.5, 5.3, 25], [-25, 2.65, -28], colors.wall);
-  box(scene, [0.5, 5.3, 25], [25, 2.65, -28], colors.wall);
-  box(scene, [50, 5.3, 0.5], [0, 2.65, -40.5], colors.wall);
-  box(scene, [18, 5.3, 0.5], [-16, 2.65, -15.5], colors.wall);
-  box(scene, [18, 5.3, 0.5], [16, 2.65, -15.5], colors.wall);
-  box(scene, [14, 1.6, 0.24], [0, 4.1, -15.22], 0x8dc9df);
-  for (let x = -21; x < 22; x += 3) {
-    box(scene, [1.2, 1.45, 0.12], [x, 3.7, -15.2], 0x89cce1);
-    box(scene, [1.3, 0.08, 0.14], [x, 4.45, -15.19], 0xffffff);
-  }
-  flatLabel(scene, 'Willow Creek High', [0, 2.9, -15.14], '#153b5c');
-
-  const roomXs = [-19, -9.5, 0, 9.5, 19];
-  const roomNames = ['Classroom', 'Library', 'Computer Lab', 'Science Lab', 'Staff Room'];
-  const fixtures = ['class', 'library', 'class', 'class', 'office'];
-  for (let i = 0; i < roomXs.length; i++) {
-    const x = roomXs[i]!;
-    // Doors are intentionally open: the gaps connect each interior to the corridor.
-    const wallLeft = x - 4.75;
-    if (i > 0) box(scene, [0.3, 4.3, 10.1], [wallLeft, 2.15, -28], colors.wall);
-    classroom(scene, x, -28, roomNames[i]!, [0x966746, 0x966746, 0x6e8799, 0x6e8799, 0x966746][i]!);
-    roomInterior(scene, x, -28, fixtures[i]!);
-    addLandmark(roomNames[i]!, x, -19.2, 'building');
-    interactive.push({ name: roomNames[i]!, position: new THREE.Vector3(x, 0, -19.1), kind: 'interact' });
-  }
-
-  // Open-roof cutaway floors make room interiors visible while leaving the school fully explorable.
-  for (let step = 0; step < 12; step++) {
-    const rise = (step / 11) * 3.9;
-    const z = -9.1 - step * 0.73;
-    box(scene, [3.2, 0.18, 0.78], [20.5, rise + 0.1, z], 0xc98d55);
-    box(scene, [0.1, rise + 0.3, 0.1], [18.8, (rise + 0.3) / 2, z], 0x5e7180);
-    box(scene, [0.1, rise + 0.3, 0.1], [22.2, (rise + 0.3) / 2, z], 0x5e7180);
-  }
-  box(scene, [9.5, 0.2, 3.8], [20.5, 4.05, -20.1], 0xe9dcc3);
-  box(scene, [8.5, 0.2, 11], [20, 4.15, -28], 0xf1dfbd);
-  box(scene, [8.5, 4.2, 0.35], [20, 6.25, -33.5], colors.wall);
-  box(scene, [0.35, 4.2, 11], [15.75, 6.25, -28], colors.wall);
-  box(scene, [0.35, 4.2, 11], [24.25, 6.25, -28], colors.wall);
-  box(scene, [2.7, 1.2, 0.14], [20, 6.2, -33.26], 0x397d78);
-  flatLabel(scene, 'Upper Study Hall', [20, 6.65, -33.25]);
-  for (const deskX of [17.5, 20, 22.5]) {
-    box(scene, [1.4, 0.16, 0.9], [deskX, 4.98, -27], 0x966746);
-    box(scene, [0.12, 0.66, 0.12], [deskX - 0.5, 4.62, -27.3], 0x485767);
-    box(scene, [0.12, 0.66, 0.12], [deskX + 0.5, 4.62, -27.3], 0x485767);
-    box(scene, [0.12, 0.66, 0.12], [deskX - 0.5, 4.62, -26.7], 0x485767);
-    box(scene, [0.12, 0.66, 0.12], [deskX + 0.5, 4.62, -26.7], 0x485767);
-  }
-  addLandmark('Upper Corridor', 20.5, -20.1, 'building');
-  addLandmark('Staircase', 20.5, -11.2, 'activity');
-  interactive.push({ name: 'Upper Corridor', position: new THREE.Vector3(20.5, 4, -20.1), kind: 'interact' });
-
-  // Student destinations and interior spaces around the campus.
-  buildingShell(scene, -34, -22, 14, 17, 'Cafeteria', 0xffe0ad);
-  roomInterior(scene, -34, -22, 'cafeteria');
-  addLandmark('Cafeteria', -34, -12, 'building');
-  interactive.push({ name: 'Cafeteria', position: new THREE.Vector3(-34, 0, -12), kind: 'interact' });
-  buildingShell(scene, 34, -22, 14, 17, 'Principal Office', 0xf1d3b9);
-  roomInterior(scene, 34, -22, 'office');
-  addLandmark('Principal Office', 34, -12, 'building');
-  interactive.push({ name: 'Principal Office', position: new THREE.Vector3(34, 0, -12), kind: 'interact' });
-  buildingShell(scene, -34, -1, 14, 14, 'Gymnasium', 0xffe0ad);
-  addLandmark('Basketball Court', -34, 8, 'activity');
-  box(scene, [12, 0.12, 11], [-34, 0.12, 7], 0x8cb1ba);
-  for (const x of [-39, -29]) {
-    box(scene, [0.13, 3.1, 0.13], [x, 1.7, 1], 0x4a6171);
-    box(scene, [3, 0.12, 2], [x, 3.3, 2], 0xffffff, { transparent: true, opacity: 0.58 });
-    box(scene, [1.2, 0.1, 0.13], [x, 2.8, 2.8], 0xf0b552);
-  }
-  interactive.push({ name: 'Basketball Court', position: new THREE.Vector3(-34, 0, 7), kind: 'competition' });
-  buildingShell(scene, 34, -1, 14, 14, 'Arts & Assembly', 0xf0d6ed);
-  addLandmark('Assembly Ground', 34, 8, 'activity');
-  interactive.push({ name: 'Assembly Ground', position: new THREE.Vector3(34, 0, 8), kind: 'interact' });
-  buildingShell(scene, -34, 18, 14, 12, 'Science Annex', 0xcbe5d8);
-  roomInterior(scene, -34, 18, 'class');
-  addLandmark('Science Lab', -34, 24, 'building');
-  interactive.push({ name: 'Science Lab', position: new THREE.Vector3(-34, 0, 22), kind: 'interact' });
-  buildingShell(scene, 34, 18, 14, 12, 'Garden House', 0xf0dfbd);
-  roomInterior(scene, 34, 18, 'library');
-  addLandmark('Secret Room', 34, 24, 'secret');
-  interactive.push({ name: 'Secret Room', position: new THREE.Vector3(34, 0, 22), kind: 'secret' });
-
-  // Outdoor sports and garden areas.
-  box(scene, [39, 0.1, 27], [0, 0.1, 72], 0x79a77b);
-  box(scene, [31, 0.05, 0.2], [0, 0.18, 72], 0xf8f2d5);
-  box(scene, [0.2, 0.05, 23], [0, 0.18, 72], 0xf8f2d5);
-  for (const x of [-17, 17]) {
-    box(scene, [0.18, 0.05, 24], [x, 0.18, 72], 0xf8f2d5);
-    box(scene, [4, 2.3, 0.2], [x, 1.3, 72], 0xffffff);
-  }
-  addLandmark('Football Ground', 0, 69, 'activity');
-  interactive.push({ name: 'Football Ground', position: new THREE.Vector3(0, 0, 66), kind: 'competition' });
-  for (const [x, z] of [[-48, 4], [-48, 11], [-48, 18], [-22, 36], [22, 36], [47, -3], [47, 5], [47, 14], [-19, 88], [18, 89], [44, 71], [-45, 67]] as const) {
-    tree(scene, x, z, 0.85 + Math.random() * 0.35);
-  }
-  for (const [x, z, rotation] of [[-19, 6, 0], [19, 6, Math.PI], [-15, 38, Math.PI / 2], [14, 38, Math.PI / 2], [-46, -35, 0], [46, -35, 0]] as const) bench(scene, x, z, rotation);
-
-  // Flowers and a small fountain make a recognizable central garden destination.
-  const fountain = new THREE.Mesh(
-    new THREE.CylinderGeometry(3.2, 3.5, 0.7, 16),
-    new THREE.MeshStandardMaterial({ color: 0xa4b9bd, roughness: 0.55 }),
-  );
-  fountain.position.set(0, 0.35, 43);
-  scene.add(fountain);
-  const water = new THREE.Mesh(
-    new THREE.CylinderGeometry(2.6, 2.6, 0.15, 16),
-    new THREE.MeshStandardMaterial({ color: 0x6ec4d3, roughness: 0.3, metalness: 0.15 }),
-  );
-  water.position.set(0, 0.77, 43);
-  scene.add(water);
-  for (let i = 0; i < 32; i++) {
-    const angle = (i / 32) * Math.PI * 2;
-    const flower = new THREE.Mesh(
-      new THREE.SphereGeometry(0.22, 8, 6),
-      new THREE.MeshStandardMaterial({ color: [0xf08a89, 0xffd26e, 0xe7a6dc][i % 3] }),
-    );
-    flower.position.set(Math.cos(angle) * 7.3, 0.42, 43 + Math.sin(angle) * 7.3);
-    scene.add(flower);
-  }
-  addLandmark('Garden', 0, 43, 'activity');
-  interactive.push({ name: 'Garden', position: new THREE.Vector3(0, 0, 43), kind: 'interact' });
-  addLandmark('Main Entrance', 0, -8, 'activity');
-  addLandmark('East Corridor', 20, -8, 'activity');
-  addLandmark('Upper Corridor', -15, -4, 'activity');
-  addLandmark('Parking Area', 0, 27, 'activity');
-  addLandmark('Secret Passage', -22, -9, 'secret');
-  interactive.push({ name: 'Secret Passage', position: new THREE.Vector3(-22, 0, -9), kind: 'secret' });
-
-  // Simple, deterministic campus bounds and building walls for custom collision.
-  blockers.push(
-    { x: 0, z: -40.5, width: 50, depth: 0.7 },
-    { x: -25, z: -28, width: 0.7, depth: 25 },
-    { x: 25, z: -28, width: 0.7, depth: 25 },
-    { x: -16, z: -15.5, width: 18, depth: 0.5 },
-    { x: 16, z: -15.5, width: 18, depth: 0.5 },
-    { x: -41, z: -22, width: 0.6, depth: 17 },
-    { x: -27, z: -22, width: 0.6, depth: 17 },
-    { x: -34, z: -30.5, width: 14, depth: 0.6 },
-    { x: 27, z: -22, width: 0.6, depth: 17 },
-    { x: 41, z: -22, width: 0.6, depth: 17 },
-    { x: 34, z: -30.5, width: 14, depth: 0.6 },
-  );
-
-  return {
-    scene,
-    landmarks,
-    blockers,
-    npcWaypoints: [
-      new THREE.Vector3(-20, 0, -8),
-      new THREE.Vector3(20, 0, -8),
-      new THREE.Vector3(-34, 0, 5),
-      new THREE.Vector3(0, 0, 43),
-      new THREE.Vector3(34, 0, 8),
-      new THREE.Vector3(0, 0, 67),
-      new THREE.Vector3(-34, 0, 23),
-    ],
-    interactive,
+  Object.assign(sun.shadow.camera, { left: -52, right: 52, top: 52, bottom: -52, far: 180 });
+  sun.shadow.normalBias = 0.042;
+  sun.shadow.bias = -0.0002;
+  scene.add(ambient, sun);
+  const landmarks: Landmark[] = [];
+  const blockers: Blocker[] = [];
+  const mark = (name: string, x: number, z: number, kind: Landmark['kind'] = 'activity', y = 0.15) =>
+    landmarks.push({ name, position: point(x, z, y), kind });
+  const solid = (x: number, z: number, width: number, depth: number, top = 5, bottom = 0) =>
+    blockers.push({ x, z, width, depth, top, bottom });
+  const s = new Shapes(true);
+  const { box, oval, cylinder } = s;
+  const wall = (x: number, z: number, w: number, d: number, h: number, c: number, y = 0) => {
+    box(x, y + h / 2, z, w, h, d, c);
+    solid(x, z, w, d, h + y, y);
   };
-}
-
-export function createStudent(outfit: number, scale = 1): THREE.Group {
-  const person = new THREE.Group();
-  person.scale.setScalar(scale);
-  const colorsByOutfit = [0x405e96, 0x9c5e87, 0x4f8e71, 0xd18c45, 0x5b70a8];
-  const shirtColor = colorsByOutfit[outfit % colorsByOutfit.length]!;
-  const shirt = new THREE.Mesh(new THREE.CapsuleGeometry(0.43, 0.78, 4, 8), new THREE.MeshStandardMaterial({ color: shirtColor, roughness: 0.74 }));
-  shirt.position.y = 1.28;
-  shirt.castShadow = true;
-  person.add(shirt);
-  const head = new THREE.Mesh(new THREE.SphereGeometry(0.35, 12, 10), new THREE.MeshStandardMaterial({ color: 0xe6b48c, roughness: 0.86 }));
-  head.position.y = 2.1;
-  head.castShadow = true;
-  person.add(head);
-  const hair = new THREE.Mesh(new THREE.SphereGeometry(0.36, 10, 7, 0, Math.PI * 2, 0, Math.PI * 0.55), new THREE.MeshStandardMaterial({ color: 0x48352e, roughness: 1 }));
-  hair.position.y = 2.18;
-  hair.castShadow = true;
-  person.add(hair);
-  for (const side of [-1, 1]) {
-    const leg = new THREE.Mesh(new THREE.CapsuleGeometry(0.14, 0.5, 3, 6), new THREE.MeshStandardMaterial({ color: 0x405069 }));
-    leg.position.set(side * 0.2, 0.4, 0);
-    leg.castShadow = true;
-    person.add(leg);
+  const sky = new Shapes();
+  sky.box(0, -0.12, 0, 310, 0.24, 310, 0x83cf66);
+  for (let i = 0; i < 38; i++) {
+    const a = i * 2.4;
+    const x = Math.cos(a) * 87,
+      z = 20 + Math.sin(a) * 107;
+    sky.oval(x, 0, z, 14, 10 + (i % 8), 18, 0x52a689);
+    sky.box(x * 0.93, 4, z * 0.93, 7, 13 + (i % 12), 8, i % 2 ? 0x99c9e5 : 0xaedee7);
+    for (let j = -1; j <= 1; j++) sky.oval(x * 0.83 + 5 * j, 16 + (i % 8), z * 0.76, 6, j ? 2 : 3.7, 4, 0xffffff);
   }
-  return person;
-}
-
-export function resolveCollision(position: THREE.Vector3, blockers: Blocker[], radius = 0.55): void {
-  position.x = THREE.MathUtils.clamp(position.x, -58, 58);
-  position.z = THREE.MathUtils.clamp(position.z, -57, 97);
-  for (const blocker of blockers) {
-    const minX = blocker.x - blocker.width / 2 - radius;
-    const maxX = blocker.x + blocker.width / 2 + radius;
-    const minZ = blocker.z - blocker.depth / 2 - radius;
-    const maxZ = blocker.z + blocker.depth / 2 + radius;
-    if (position.x > minX && position.x < maxX && position.z > minZ && position.z < maxZ) {
-      const overlapX = Math.min(position.x - minX, maxX - position.x);
-      const overlapZ = Math.min(position.z - minZ, maxZ - position.z);
-      if (overlapX < overlapZ) position.x += position.x - minX < maxX - position.x ? -overlapX : overlapX;
-      else position.z += position.z - minZ < maxZ - position.z ? -overlapZ : overlapZ;
+  sky.bake(scene, false);
+  const path = 0xf5d5a1;
+  box(0, 0.045, 14, 10, 0.15, 92, path);
+  box(0, 0.04, 0, 115, 0.14, 7.6, path);
+  box(0, 0.05, 27, 78, 0.18, 4, 0x697c91);
+  for (let i = -11; i <= 11; i++) box(i * 3.3, 0.15, 27, 1.85, 0.02, 0.15, cream);
+  for (let i = -5; i < 20; i++) box(0, 0.121, i * 3, 9.99, 0.008, 0.033, 0xd5b892);
+  for (const side of [-1, 1]) {
+    box(5 * side, 0.106, 14, 0.3, 0.12, 92, cream);
+    box(15 * side, 0.04, -11, 21, 0.126, 6, path);
+    box(side * 34, 0.04, 7, 15, 0.09, 44, path);
+    for (let i = 0; i < 27; i++) {
+      const z = i * 5.9 - 57;
+      box(side * 59, 0.85, z, 0.32, 1.7, 5.9, brick);
+      box(side * 59, 1.05, z, 0.66, 2.1, 0.66, cream);
+    }
+    if (side === 1) for (const z of [-58, 98]) box(0, 0.8, z, 118, 1.6, 0.35, brick);
+  }
+  // Two wings around the entrance. The stairs pass through a real gap on the east side.
+  box(0, 0.06, -28, 50, 0.18, 25, 0xf8dfb1);
+  wall(0, -40.5, 50, 0.5, 5, cream);
+  for (const side of [-1, 1]) {
+    wall(side * 25, -28, 0.46, 25, 5.5, brick);
+    wall(side * 12, -15.5, 14, 0.55, 5, brick);
+    if (side < 0) wall(-22, -15.5, 6, 0.55, 5, brick);
+    else wall(23.75, -15.5, 2.5, 0.55, 5, brick);
+  }
+  const windowAt = (x: number, y: number, z: number) => {
+    box(x, y, z, 2.54, 2.69, 0.22, cream);
+    box(x, y, z + 0.13, 2.23, 2.37, 0.08, trim);
+    box(x, y, z + 0.185, 2.04, 2.17, 0.05, 0x438fc2);
+    box(x, y + 0.56, z + 0.22, 2.02, 1, 0.03, 0x8ad5f8);
+    box(x, y, z + 0.25, 0.095, 2.2, 0.055, white);
+    box(x, y + 0.05, z + 0.25, 2.07, 0.09, 0.055, white);
+    box(x, y - 1.32, z + 0.18, 2.8, 0.18, 0.48, cream);
+  };
+  for (const side of [-1, 1]) {
+    const x = side * 15;
+    box(x, 7.5, -15.5, 20.3, 3.9, 0.55, brick);
+    box(x, 5.37, -15.35, 20.5, 0.43, 1.1, white);
+    box(x, 9.4, -15.38, 20.8, 0.36, 1.2, cream);
+    box(x, 9.77, -15.42, 21, 0.42, 1.4, trim);
+    for (let i = 0; i < 5; i++) {
+      const wx = side * (7.5 + i * 3.81);
+      windowAt(wx, 7.27, -15.19);
+      if (side < 0 || i < 3) windowAt(wx, 2.72, -15.19);
+      box(wx - 1.87 * side, 7.1, -15.13, 0.36, 4.24, 0.49, 0xe98958);
+    }
+    for (const x of [4.65, 8.95]) {
+      wall(x * side, -13.93, 0.75, 0.86, 5, cream);
+      box(x * side, 0.57, -13.93, 1.04, 1.12, 1.08, trim);
+      box(x * side, 4.63, -13.93, 1.04, 0.42, 1.08, white);
+    }
+    for (let i = 0; i < 4; i++) {
+      const x = side * (5.9 + i * 0.7);
+      box(x, 1.68, -15.11, 0.66, 3, 0.3, i % 2 ? 0x2779c8 : 0x368de0);
+      box(x + 0.2, 1.6, -14.93, 0.068, 0.29, 0.06, cream);
+      for (let n = 0; n < 3; n++) box(x, 2.8 - n * 0.12, -14.94, 0.39, 0.046, 0.05, trim);
+    }
+    box(side * 5.35, 7.35, -14.4, 1.26, 4.45, 0.15, 0x164c90);
+    for (let j = 0; j < 2; j++) box(side * 5.35, 5.47 + j * 0.28, -14.31, 1.25, 0.13, 0.05, 0xffbd35);
+    box(side * 5.35, 7.7, -14.3, 0.65, 0.65, 0.05, 0xffbd35, Math.PI / 4);
+  }
+  box(0, 5.06, -14.98, 19.8, 0.49, 3.9, trim);
+  box(0, 5.4, -14.96, 19.94, 0.22, 4, cream);
+  box(0, 7.07, -15.44, 10, 3.27, 0.8, brick);
+  for (const x of [-3.1, 0, 3.1]) windowAt(x, 7.25, -15);
+  box(0, 9.06, -15.4, 10.7, 0.55, 1.43, cream);
+  box(0, 9.45, -15.4, 11, 0.37, 1.66, trim);
+  sign(scene, 'Willow Creek High', 0, 4.67, -12.94, 9.2, 1.24);
+  solid(0, -15, 20, 4, 5.55, 4.12);
+  // Bell tower and analogue clock.
+  box(0, 11.65, -17, 5.4, 4.5, 5.4, brick);
+  for (const x of [-2.49, 2.49]) box(x, 11.64, -14.21, 0.42, 4.55, 0.48, cream);
+  box(0, 13.99, -17, 6.12, 0.45, 6.12, cream);
+  const roof = new T.ConeGeometry(4.75, 3.25, 4);
+  s.piece(roof, trim, 0, 15.76, -17, 1, 1, 1, 0, 0, Math.PI / 4);
+  cylinder(0, 17.75, -17, 0.07, 2.2, trim);
+  box(0.91, 18.39, -17, 1.78, 0.93, 0.08, 0xffaf21);
+  cylinder(0, 11.65, -14.24, 1.9, 0.26, trim, Math.PI / 2);
+  cylinder(0, 11.65, -14.06, 1.66, 0.17, white, Math.PI / 2);
+  for (let n = 0; n < 12; n++) {
+    const a = (n * Math.PI) / 6;
+    box(Math.sin(a) * 1.41, 11.65 + Math.cos(a) * 1.41, -13.96, 0.09, 0.24, 0.045, trim, -a);
+  }
+  box(-0.34, 11.49, -13.9, 0.85, 0.155, 0.08, trim, 0.45);
+  box(0.1, 12.16, -13.9, 0.135, 1.16, 0.08, trim, -0.18);
+  cylinder(0, 11.65, -13.8, 0.145, 0.12, brick, Math.PI / 2);
+  // Furnished rooms with a navigable centre aisle.
+  const rooms = ['Classroom', 'Library', 'Computer Lab', 'Science Lab', 'Staff Room'];
+  for (const [i, name] of rooms.entries()) {
+    const x = (i - 2) * 9.5;
+    const color = [0xde7254, 0x178775, 0x2580be, 0x815bb6, 0xcf8739][i]!;
+    wall(x, -34, 9.5, 0.36, 4.25, cream);
+    wall(x - 4.75, -28.4, 0.31, 11.2, 4.25, cream);
+    box(x, 4.53, -28.4, 9.5, 0.55, 11.6, color);
+    solid(x, -28.4, 9.5, 11.6, 4.82, 4.24);
+    box(x, 2.26, -33.76, 6.5, 2.44, 0.15, green);
+    sign(scene, name, x, 3.77, -22.44, 5.6, 1.15);
+    mark(name, x, -25, 'building');
+    for (const side of [-1, 1]) {
+      const dx = x + side * 2.48;
+      if (i === 1) {
+        wall(dx, -28.6, 0.48, 6, 3.1, 0x924637);
+        for (let j = 0; j < 4; j++)
+          for (let k = 0; k < 12; k++)
+            box(
+              dx - side * 0.25,
+              0.62 + j * 0.67,
+              -31.18 + k * 0.46,
+              0.37,
+              0.55,
+              0.36,
+              [brick, green, blue, 0xffb42e][(j + k) % 4]!,
+            );
+      } else
+        for (let j = 0; j < 3; j++) {
+          const z = -25.1 - j * 2.62;
+          box(dx, 1.06, z, 2.44, 0.16, 1.1, 0xd08547);
+          solid(dx, z, 2.45, 1.14, 1.15);
+          for (const f of [-1, 1]) box(dx + f * 0.95, 0.58, z, 0.12, 0.93, 0.8, trim);
+          box(dx, 0.6, z + 0.81, 0.9, 0.95, 0.21, color);
+          if (i === 2) {
+            box(dx, 1.59, z, 1.24, 0.86, 0.19, trim);
+            box(dx, 1.6, z + 0.103, 1.05, 0.64, 0.022, blue);
+          }
+          if (i === 3) {
+            cylinder(dx, 1.39, z, 0.19, 0.49, green);
+            cylinder(dx, 1.72, z, 0.11, 0.24, white);
+          }
+        }
     }
   }
+  wall(23.75, -28.4, 0.31, 11.2, 4.25, cream);
+  for (let n = 0; n < 16; n++) {
+    const h = ((n + 1) * 4.2) / 16;
+    box(20.65, h / 2, -8.5 - (n + 0.5) * 0.625, 3.52, h, 0.626, 0xd48d56);
+    box(20.65, h, -8.5 - n * 0.625, 3.52, 0.07, 0.08, cream);
+  }
+  for (const side of [-1, 1]) {
+    const x = 20.65 + side * 1.82;
+    solid(x, -13.5, 0.13, 10, 5.25);
+    for (let i = 0; i < 10; i++) box(x, 0.65 + i * 0.21, -9 - i, 0.17, 1.3 + i * 0.42, 1, brick);
+    box(x, 3.23, -13.5, 0.24, 0.16, 10.82, cream, 0, 0.397);
+  }
+  wall(20.65, -18.38, 3.6, 0.23, 3.65, brick);
+  box(20, 4.1, -20.73, 9.5, 0.48, 4.65, cream);
+  solid(20, -20.73, 9.5, 4.65, 4.34, 3.85);
+  for (const x of [15.38, 24.64]) wall(x, -26.24, 0.32, 15.8, 4, cream, 4.27);
+  wall(20, -34, 9.5, 0.5, 4, brick, 4.27);
+  sign(scene, 'Study Hall', 20, 6.7, -33.7, 5, 1.35);
+  mark('Upper Corridor', 20.6, -21, 'building', 4.34);
+  mark('Staircase', 20.6, -18.6, 'activity', 4.34);
+  mark('Main Entrance', 0, -8);
+  mark('East Corridor', 7.55, -13.72);
+  mark('Secret Passage', -22, -10, 'secret');
+  for (const side of [-1, 1])
+    for (const [i, z] of [-22, 0, 17].entries()) {
+      const x = 34 * side;
+      const name = (
+        side < 0
+          ? ['Cafeteria', 'Gymnasium', 'Science Annex']
+          : ['Principal Office', 'Assembly Ground', 'Secret Room']
+      )[i]!;
+      const c = [0xf78d4e, 0x4f8bcc, 0x219c8b][i]!;
+      const depth = i === 0 ? 13 : 9;
+      box(x, 0.05, z, 14, 0.2, depth, 0xf0c68d);
+      wall(x, z - depth / 2, 14, 0.38, 5, cream);
+      for (const f of [-1, 1]) {
+        wall(x + f * 7, z, 0.36, depth, 5, c);
+        wall(x + f * 5, z + depth / 2, 4, 0.4, 5, c);
+        windowAt(x + f * 5, 2.72, z + depth / 2 + 0.19);
+        if (!i) {
+          box(x + f * 3, 1, z, 2.8, 0.2, 1.42, 0xb5643a);
+          box(x + f * 3, 0.52, z, 2, 0.94, 0.83, trim);
+          solid(x + f * 3, z, 2.8, 1.42, 1.12);
+        }
+      }
+      box(x, 5.18, z, 14.96, 0.42, depth + 1, trim);
+      solid(x, z, 15, depth + 1, 5.4, 4.95);
+      sign(scene, name, x, 4.42, z + depth / 2 + 0.54, 6.4, 1.45);
+      if (i !== 1 || side === 1) mark(name, x, z + 2, name === 'Secret Room' ? 'secret' : 'building');
+    }
+  // Basketball key, glass backboards and rims.
+  box(-34, 0.15, 8, 15, 0.12, 7.5, 0x357eb6);
+  box(-34, 0.222, 8, 0.09, 0.02, 7.3, white);
+  for (const side of [-1, 1]) {
+    box(-34, 0.225, 8 + 3.54 * side, 14.7, 0.019, 0.09, white);
+    const x = -34 + 6.9 * side;
+    box(x - side * 1.5, 0.221, 8, 3.1, 0.017, 3.1, 0xee7852);
+    cylinder(x, 1.97, 8, 0.09, 3.6, trim);
+    box(x, 3.6, 8, 0.16, 1.5, 2.6, white);
+    box(x - 0.1 * side, 3.6, 8, 0.06, 0.88, 1.23, brick);
+    s.piece(new T.TorusGeometry(0.52, 0.065, 6, 20), 0xff5318, x - side * 0.64, 3.22, 8, 1, 1, 1, 0, Math.PI / 2);
+  }
+  mark('Basketball Court', -34, 8);
+  box(0, 0.06, 72, 39, 0.15, 27, 0x48ad62);
+  for (let i = -4; i <= 4; i++) box(4 * i, 0.14, 72, 4, 0.018, 25, i % 2 ? 0x72bf54 : 0x5bb565);
+  box(0, 0.17, 72, 0.14, 0.03, 24, white);
+  s.piece(new T.TorusGeometry(4, 0.08, 4, 36), white, 0, 0.175, 72, 1, 1, 1, 0, Math.PI / 2);
+  for (const f of [-1, 1]) {
+    box(17 * f, 0.17, 72, 0.17, 0.03, 24, white);
+    box(0, 0.17, 72 + 12 * f, 34, 0.03, 0.17, white);
+    for (const z of [68, 76]) cylinder(17 * f, 1.6, z, 0.11, 3, white);
+    box(17 * f, 3.1, 72, 0.21, 0.21, 8, white);
+  }
+  mark('Football Ground', 0, 72);
+  mark('Parking Area', 0, 27);
+  for (let i = 0; i < 6; i++)
+    s.piece(new T.ConeGeometry(0.36, 0.96, 9), 0xfc7428, -12 + i * 4.8, 0.61, 27 + (i % 2 ? 1 : -1), 1, 1, 1);
+  // Fountain, planting and the tree-lined walk.
+  cylinder(0, 0.47, 43, 3.5, 0.78, cream);
+  cylinder(0, 0.9, 43, 3.2, 0.15, 0x22bdee);
+  cylinder(0, 1.68, 43, 0.46, 1.51, cream);
+  cylinder(0, 2.4, 43, 1.65, 0.3, cream);
+  oval(0, 2.86, 43, 0.65, 0.73, 0.65, 0x46cbff);
+  solid(0, 43, 6.45, 6.45, 1);
+  mark('Garden', 0, 37);
+  const tree = (x: number, z: number, k: number, pink = false) => {
+    cylinder(x, 1.9 * k, z, 0.27 * k, 3.8 * k, 0x80402d);
+    solid(x, z, 0.56 * k, 0.56 * k, 4 * k);
+    for (let j = -1; j <= 1; j++) {
+      const shade = pink ? [0xf07591, 0xffabc1, 0xff90ac] : [0x269862, 0x8bc93e, 0x55b737];
+      oval(x + j * 1.36 * k, (j ? 3.82 : 5.35) * k, z + 0.44 * j, 1.99 * k, 2.27 * k, 1.92 * k, shade[j + 1]!);
+    }
+  };
+  for (const side of [-1, 1]) {
+    for (let i = 0; i < 14; i++)
+      tree(side * (50 + Math.sin(i) * 3), i * 10.5 - 49, 1.2 + (i % 4) * 0.15, i % 4 === 1);
+    for (const z of [-6, 6, 17, 34, 50]) {
+      tree(10.3 * side, z, 1.12, z === 6 || z === 34);
+      const x = side * 7.3;
+      box(x, 0.34, z, 3.2, 0.62, 3, cream);
+      solid(x, z, 3.2, 3, 0.82);
+      box(x, 0.74, z, 3, 0.44, 2.8, 0x299558);
+      for (let j = 0; j < 10; j++)
+        oval(
+          x + Math.sin(j * 17) * 1.29,
+          1.02,
+          z + Math.cos(j * 11) * 1.14,
+          0.19,
+          0.19,
+          0.19,
+          [0xff6a6a, 0xffbe27, white][j % 3]!,
+        );
+    }
+    for (const z of [-5, 8, 19, 36, 48]) {
+      const x = side * 5.38;
+      cylinder(x, 2.09, z, 0.088, 4.2, trim);
+      cylinder(x, 0.47, z, 0.21, 0.8, trim);
+      oval(x, 4.4, z, 0.345, 0.415, 0.345, 0xfff4cd);
+      cylinder(x, 4.78, z, 0.33, 0.12, trim);
+      box(x + side * 0.69, 3.56, z, 1.4, 0.065, 0.075, trim);
+      box(x + side * 0.75, 2.61, z, 1.07, 1.86, 0.08, z === 8 ? brick : 0x1866bf);
+      box(x + side * 0.75, 2.7, z + 0.05, 0.49, 0.49, 0.035, 0xffcf4b, 0.785);
+    }
+    for (const z of [6, 18, 36]) {
+      const x = 16 * side;
+      for (const dx of [-1, 1]) box(x + dx, 0.42, z, 0.16, 0.84, 0.5, trim);
+      for (const h of [0.8, 1.18, 1.45])
+        box(x, h, z - (h > 0.9 ? 0.32 : 0), 3, 0.21, h > 0.9 ? 0.17 : 0.8, 0xb86737);
+      solid(x, z, 3, 0.84, 1.53);
+    }
+    for (let i = -4; i <= 4; i++) tree(i * 11, side < 0 ? -50 : 93, 1.35, i % 3 === 0);
+  }
+  s.bake(scene);
+  const npcWaypoints = [
+    point(-1.5, -8.75),
+    point(-17, -10),
+    point(-20, 0),
+    point(-20, 16),
+    point(-5, 22),
+    point(0, 36),
+    point(5, 22),
+    point(20, 16),
+    point(17, 0),
+    point(14, -10),
+  ];
+  return { scene, landmarks, blockers, npcWaypoints, sun, ambient };
+}
+
+export function floorHeight(p: T.Vector3) {
+  if (p.x >= 18.82 && p.x <= 22.48 && p.z <= -8.5 && p.z >= -18.5) return 0.15 + (4.19 * (-p.z - 8.5)) / 10;
+  if (p.y > 2.8 && p.x >= 15.2 && p.x <= 24.85 && p.z <= -18.48 && p.z >= -34) return p.z < -22.5 ? 4.805 : 4.34;
+  if (p.x < -26.5 && p.x > -41.5 && p.z > 4.3 && p.z < 11.75) return 0.21;
+  return 0.15;
+}
+export function resolveCollision(p: T.Vector3, blockers: Blocker[], r = 0.55) {
+  p.x = T.MathUtils.clamp(p.x, -58, 58);
+  p.z = T.MathUtils.clamp(p.z, -57, 97);
+  for (const b of blockers) {
+    if (p.y + (b.bottom && b.bottom > 3.7 ? 0.66 : 0) >= (b.top ?? 6) || p.y + 2.23 <= (b.bottom ?? 0)) continue;
+    const dx = p.x - b.x,
+      dz = p.z - b.z;
+    const ox = b.width / 2 + r - Math.abs(dx),
+      oz = b.depth / 2 + r - Math.abs(dz);
+    if (ox <= 0 || oz <= 0) continue;
+    if (ox < oz) p.x += dx < 0 ? -ox : ox;
+    else p.z += dz < 0 ? -oz : oz;
+  }
+}
+
+// Test the camera boom against simple volumes, never the avatar or rendered triangles.
+const ray = new T.Ray(),
+  hit = new T.Vector3(),
+  bounds = new T.Box3();
+export function clearance(origin: T.Vector3, dir: T.Vector3, distance: number, blocks: Blocker[]) {
+  ray.set(origin, dir);
+  for (const b of blocks) {
+    bounds.min.set(b.x - b.width / 2 - 0.09, (b.bottom ?? 0) - 0.09, b.z - b.depth / 2 - 0.09);
+    bounds.max.set(b.x + b.width / 2 + 0.09, (b.top ?? 6) + 0.09, b.z + b.depth / 2 + 0.09);
+    if (ray.intersectBox(bounds, hit)) distance = Math.min(distance, hit.distanceTo(origin) - 0.16);
+  }
+  return Math.max(0.25, distance);
 }

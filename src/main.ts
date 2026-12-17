@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { App } from '@capacitor/app';
 import {
+  gear,
+  buyGear,
   levelFromXp,
   loadSave,
   missions,
@@ -10,7 +12,18 @@ import {
   type Mission,
   type SaveData,
 } from './game/progression';
-import { createSchoolWorld, createStudent, resolveCollision, type SchoolWorld } from './game/world';
+import {
+  createSchoolWorld,
+  createStudent,
+  resolveCollision,
+  clearance,
+  floorHeight,
+  type SchoolWorld,
+} from './game/world';
+import { pose } from './game/student';
+import { campusGuide, itinerary, aimValue, onTarget, isShot, isRace, type Stop } from './game/activities';
+import '@fontsource/lilita-one/latin-400.css';
+import '@fontsource/nunito-sans/latin-800.css';
 import './style.css';
 
 type Npc = {
@@ -20,30 +33,26 @@ type Npc = {
   mood: 'friendly' | 'curious' | 'silly' | 'prefect';
   pause: number;
   phase: number;
+  node: number;
 };
 
 const gameRoot = document.querySelector<HTMLDivElement>('#game')!;
 const overlay = document.querySelector<HTMLDivElement>('#overlay')!;
 const world: SchoolWorld = createSchoolWorld();
 const renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: 'high-performance', alpha: false });
-renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 1.65));
-renderer.setSize(window.innerWidth, window.innerHeight);
-renderer.shadowMap.enabled = true;
 renderer.shadowMap.type = THREE.PCFShadowMap;
 renderer.outputColorSpace = THREE.SRGBColorSpace;
-renderer.toneMapping = THREE.ACESFilmicToneMapping;
-renderer.toneMappingExposure = 1.08;
 gameRoot.append(renderer.domElement);
 
 const camera = new THREE.PerspectiveCamera(54, window.innerWidth / window.innerHeight, 0.1, 260);
 const timer = new THREE.Timer();
 const save: SaveData = loadSave();
 const player = {
-  position: new THREE.Vector3(save.location.x, 0, save.location.z),
+  position: new THREE.Vector3(save.location.x, save.upper ? 4.34 : 0.15, save.location.z),
   velocityY: 0,
   yaw: Math.PI,
   cameraYaw: 0,
-  cameraPitch: 0.2,
+  cameraPitch: 0.07,
   speed: 0,
   stamina: 100,
   crouching: false,
@@ -52,18 +61,75 @@ const player = {
 let activeMission: Mission | null = null;
 let menuOpen = true;
 let pauseOpen = false;
-let gameStarted = false;
+let gameStarted = save.completed.length > 0;
+let pendingOutfit = save.outfit;
 let cameraDragging: { x: number; y: number; id: number } | null = null;
 let joystickPointer: number | null = null;
 let joyOrigin = { x: 0, y: 0 };
 let joyAxis = { x: 0, y: 0 };
-let jumpQueued = false;
+let wave = 0,
+  walkCycle = 0,
+  boom = 6.4,
+  grace = 0;
+let stages: Stop[] = [],
+  stage = 0,
+  aim = -1,
+  flight = 0,
+  scored = false,
+  exhausted = false;
+let directionTimer = 0,
+  route = new THREE.Vector3(),
+  mapTimer = 0;
+const guide = campusGuide(world.blockers);
+const shotStart = new THREE.Vector3(),
+  shotEnd = new THREE.Vector3();
+const ball = new THREE.Mesh(
+  new THREE.SphereGeometry(0.25, 14, 10),
+  new THREE.MeshLambertMaterial({ color: 0xff721c }),
+);
+ball.visible = false;
+world.scene.add(ball);
+const sparkle = new THREE.InstancedMesh(
+  new THREE.BoxGeometry(0.12, 0.21, 0.05),
+  new THREE.MeshBasicMaterial(),
+  46,
+);
+const spark = new THREE.Object3D(),
+  burstAt = new THREE.Vector3();
+let burst = 0;
+sparkle.frustumCulled = false;
+sparkle.visible = false;
+for (let i = 0; i < sparkle.count; i++)
+  sparkle.setColorAt(i, new THREE.Color([0xffbc23, 0xff3475, 0x49eddf, 0xffffff][i % 4]));
+world.scene.add(sparkle);
+function celebrate() {
+  burst = 1;
+  burstAt.copy(player.position);
+  sparkle.visible = true;
+}
+function particles(dt: number) {
+  if (!burst) return;
+  burst = Math.max(0, burst - dt);
+  const t = 1 - burst;
+  for (let i = 0; i < sparkle.count; i++) {
+    spark.position.copy(burstAt);
+    spark.position.x += Math.sin(i * 17) * t * 3.2;
+    spark.position.z += Math.cos(i * 17) * t * 3.2;
+    spark.position.y += 1.3 + (5 + (i % 5)) * t - 8 * t * t;
+    spark.rotation.set(t * 7, i + t * 12, t * 6 + i);
+    spark.scale.setScalar(Math.min(1, burst * 4));
+    spark.updateMatrix();
+    sparkle.setMatrixAt(i, spark.matrix);
+  }
+  sparkle.instanceMatrix.needsUpdate = true;
+  sparkle.visible = burst > 0;
+}
 let sprintHeld = false;
 let lastAutoSave = 0;
 let notificationTimer = 0;
 let chaseTimer = 0;
 let competitionTimer = 0;
-let dayClock = 8.15;
+let dayClock = 8.25;
 let lastBellHour = 8;
 let soundContext: AudioContext | null = null;
 let musicTimer = 0;
@@ -71,30 +137,70 @@ let musicIndex = 0;
 let musicInMenu = true;
 let overlayModal: string | null = null;
 const keys = new Set<string>();
-const raycaster = new THREE.Raycaster();
+const up = new THREE.Vector3(0, 1, 0);
 const cameraTarget = new THREE.Vector3();
 const cameraPosition = new THREE.Vector3();
 const cameraDirection = new THREE.Vector3();
 const walkDirection = new THREE.Vector3();
 const horizontalVelocity = new THREE.Vector3();
 const moveInput = new THREE.Vector2();
-const daylightSky = new THREE.Color(0x9dd4e5);
+const daylightSky = new THREE.Color(0x63c4ff);
 const nightSky = new THREE.Color(0x18223d);
 const currentSky = new THREE.Color();
-const playerGroup = createStudent(save.outfit);
+let playerGroup = createStudent(save.outfit);
 playerGroup.position.copy(player.position);
 world.scene.add(playerGroup);
+const coinGeometry = new THREE.CylinderGeometry(0.36, 0.36, 0.12, 12);
+coinGeometry.rotateX(Math.PI / 2);
+const gold = new THREE.MeshLambertMaterial({ color: 0xffc313, emissive: 0x8a4100 });
+const tokens = [
+  [-4, 1],
+  [4, -4],
+  [-18, -8],
+  [16, -7],
+  [-21, -20],
+  [20.5, -25],
+  [-34, -19],
+  [34, 15],
+  [-29, 10],
+  [0, 22],
+  [-7, 42],
+  [12, 62],
+].map(([x, z], i) => {
+  const token = new THREE.Mesh(coinGeometry, gold);
+  token.position.set(x!, i === 5 ? 5.9 : 1.1, z!);
+  token.visible = !save.tokens.includes(i);
+  world.scene.add(token);
+  return token;
+});
+function updateTokens(time: number) {
+  for (const [i, token] of tokens.entries()) {
+    if (!token.visible) continue;
+    token.rotation.y = time * 2 + i;
+    token.position.y = (i === 5 ? 5.9 : 1.1) + 0.15 * Math.sin(3 * time + i);
+    if (token.position.distanceToSquared(player.position) < 3.1) {
+      token.visible = false;
+      save.tokens.push(i);
+      save.coins += 10;
+      sound(980);
+      document.querySelector('.coin-pill')!.textContent = '● ' + save.coins;
+      notify('Campus coin ' + save.tokens.length + ' / ' + tokens.length + ' · +10 coins');
+      updateSave();
+    }
+  }
+}
 const missionMarker = new THREE.Group();
 const markerRing = new THREE.Mesh(
   new THREE.TorusGeometry(0.7, 0.11, 8, 24),
-  new THREE.MeshStandardMaterial({ color: 0xffd06e, emissive: 0x794314, emissiveIntensity: 0.6 }),
+  new THREE.MeshBasicMaterial({ color: 0xffcc22 }),
 );
 markerRing.rotation.x = Math.PI / 2;
 const markerArrow = new THREE.Mesh(
   new THREE.ConeGeometry(0.38, 0.8, 8),
-  new THREE.MeshStandardMaterial({ color: 0xffd06e, emissive: 0x794314, emissiveIntensity: 0.6 }),
+  new THREE.MeshBasicMaterial({ color: 0xffcc22 }),
 );
-markerArrow.position.y = 1.15;
+markerArrow.position.y = 2.95;
+markerArrow.rotation.z = Math.PI;
 missionMarker.add(markerRing, markerArrow);
 world.scene.add(missionMarker);
 
@@ -104,15 +210,14 @@ const npcContainer = new THREE.Group();
 world.scene.add(npcContainer);
 const wantedNpcCount = 9;
 for (let index = 0; index < wantedNpcCount; index++) {
-  const npc = createStudent((index + 1) % 5, 0.88 + Math.random() * 0.1);
-  const start = npcWaypoints[index % npcWaypoints.length]!.clone();
-  start.x += (Math.random() - 0.5) * 5;
-  start.z += (Math.random() - 0.5) * 3;
+  const npc = createStudent((index + 1) % 5, 0.91 + (index % 3) * 0.04, index + 1);
+  const start = npcWaypoints[index]!.clone();
   npc.position.copy(start);
   npcContainer.add(npc);
   npcs.push({
     actor: npc,
-    destination: npcWaypoints[(index + 2) % npcWaypoints.length]!.clone(),
+    destination: start.clone(),
+    node: index,
     speed: 1.05 + Math.random() * 0.7,
     mood: index === 0 ? 'prefect' : (['friendly', 'curious', 'silly'] as const)[index % 3]!,
     pause: Math.random() * 2.5,
@@ -121,7 +226,10 @@ for (let index = 0; index < wantedNpcCount; index++) {
 }
 
 function esc(value: string): string {
-  return value.replace(/[&<>"']/g, (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!);
+  return value.replace(
+    /[&<>"']/g,
+    (char) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[char]!,
+  );
 }
 
 function currentLevel(): number {
@@ -136,7 +244,11 @@ function xpIntoLevel(): number {
 
 function updateSave(): void {
   try {
-    save.location = { x: player.position.x, z: player.position.z };
+    if (!menuOpen) {
+      save.location = { x: player.position.x, z: player.position.z };
+      save.upper = player.position.y > 3;
+      save.pinned = activeMission?.id ?? 1;
+    }
     saveGame(save);
   } catch (error) {
     notify('Could not save your progress on this device.');
@@ -209,6 +321,7 @@ function playJingle(): void {
 }
 
 function makeModal(title: string, content: string, className = ''): void {
+  stopInput();
   overlayModal = title;
   const modal = document.querySelector<HTMLDivElement>('#modal');
   if (!modal) return;
@@ -221,63 +334,59 @@ function closeModal(): void {
   document.querySelector('#modal')?.classList.remove('shown');
 }
 
-function renderMenu(): void {
+function renderMenu() {
   overlay.innerHTML = `
-    <div class="title-screen">
-      <div class="brand-mark">WC</div>
-      <p class="eyebrow">A CAMPUS FULL OF POSSIBILITIES</p>
-      <h1>SCHOOL SIMULATOR<br><span>3D</span></h1>
-      <p class="title-copy">Your first day. Your own rules.<br>Make a name for yourself at Willow Creek High.</p>
-      <div class="menu-buttons">
-        <button class="button button-primary" data-action="play">▶ &nbsp; PLAY</button>
-        <button class="button button-soft" data-action="continue">↻ &nbsp; CONTINUE</button>
-        <button class="button button-soft" data-action="character">✦ &nbsp; CHARACTER</button>
-        <button class="button button-soft" data-action="settings">⚙ &nbsp; SETTINGS</button>
-        <button class="button button-soft" data-action="achievements">★ &nbsp; ACHIEVEMENTS</button>
-        <button class="button button-soft" data-action="credits">ⓘ &nbsp; CREDITS</button>
-      </div>
-      <p class="offline-note"><span class="online-dot"></span> READY TO PLAY OFFLINE</p>
-      <div class="menu-bottom"><span>WILLOW CREEK HIGH SCHOOL</span><span>DAY 01 · 08:15 AM</span></div>
+ <div class="title-screen">
+   <div class="title-lockup">
+    <h1 aria-label="School Simulator 3D"><b>SCHOOL</b><span>SIMULATOR</span><em>3D</em></h1>
+    <button class="start" data-action="play"><i></i>${gameStarted || save.completed.length ? 'Continue' : 'Play'}</button>
+    <div class="menu-tools">
+     <button data-action="character">Character</button><button data-action="achievements">Awards</button>
     </div>
-    <div id="modal"></div>
-    <div id="toast" role="status"></div>`;
+   </div>
+   <div class="corners"><button data-action="settings" aria-label="Settings">⚙</button><button data-action="credits" aria-label="Credits">i</button></div>
+ </div><div id="modal"></div><div id="toast" role="status"></div>`;
   menuOpen = true;
   pauseOpen = false;
+  overlayModal = null;
 }
 
 function renderHud(): void {
   const rank = rankForLevel(currentLevel());
   const requirement = xpToNextLevel(currentLevel());
   const progress = Math.min(100, (xpIntoLevel() / requirement) * 100);
-  const starString = '★'.repeat(save.trouble) + '☆'.repeat(5 - save.trouble);
   overlay.innerHTML = `
     <header class="hud-top">
-      <div class="mini-brand"><b>WC</b><span>SCHOOL<br><small>SIMULATOR 3D</small></span></div>
-      <div class="rank-pill"><span>LEVEL ${currentLevel()}</span><strong>${esc(rank)}</strong><div class="xp-track"><i style="width:${progress}%"></i></div></div>
-      <div class="hud-top-right"><span class="coin-pill">✦ ${save.coins}</span><button class="icon-button" data-action="pause" aria-label="Pause">Ⅱ</button></div>
+      <div class="rank-pill"><span>LV ${currentLevel()}</span><strong>${esc(rank)}</strong><div class="xp-track"><i style="width:${currentLevel() === 100 ? 100 : progress}%"></i></div></div>
+      <div class="hud-top-right"><span class="coin-pill">● ${save.coins}</span><button class="icon-button" data-action="pause" aria-label="Pause"><i></i></button></div>
     </header>
-    <section class="objective-card">
-      <span class="objective-icon">${activeMission ? '✦' : '⌖'}</span>
-      <div><small>${activeMission ? `MISSION ${String(activeMission.id).padStart(2, '0')}` : 'YOUR NEXT MOVE'}</small><strong id="objective-title">${activeMission ? esc(activeMission.title) : 'Explore Willow Creek'}</strong><p id="objective-copy">${activeMission ? esc(activeMission.description) : 'Find a landmark and tap the action button to discover school life.'}</p></div>
-      <button class="objective-close" data-action="missions" aria-label="Missions">☷</button>
-    </section>
-    <div class="trouble-panel"><small>TROUBLE</small><span class="stars">${starString}</span><span class="trouble-count">${save.trouble}/5</span></div>
-    <div class="minimap"><canvas id="minimap" width="160" height="160"></canvas><span>N</span><div class="map-label">CAMPUS</div></div>
-    <div class="status-bottom"><div class="stamina-block"><small>STAMINA</small><div class="stamina-track"><i id="stamina-bar" style="width:${player.stamina}%"></i></div></div><div class="day-clock">☀ &nbsp;<span id="clock-label">08:15 AM</span></div></div>
+    <button class="objective-card" data-action="missions" aria-label="Missions">
+      <small>${activeMission ? 'MISSION ' + activeMission.id : 'FREE PLAY'}</small><strong>${esc(activeMission?.title ?? 'Campus legend')}</strong><p id="objective-copy"></p>
+    </button>
+    <div class="trouble-panel"><span class="stars"></span></div>
+    <button class="minimap" data-action="map" aria-label="Map"><canvas id="minimap" width="176" height="176"></canvas><span>N</span></button>
+    <div class="guidance"><b id="bearing">➤</b><span id="distance"></span></div>
+    <div id="timing" hidden><i></i><b></b></div>
+    <div class="status-bottom"><div class="stamina-block"><div class="stamina-track"><i id="stamina-bar"></i></div></div><span id="clock-label"></span></div>
     <div class="controls">
       <div class="joystick" id="joystick"><div class="joy-base"></div><div class="joy-knob" id="joy-knob"></div></div>
       <div class="right-controls">
-        <button class="control-button small-control" data-action="crouch"><span>◡</span><small>CROUCH</small></button>
-        <button class="control-button small-control" data-action="sprint"><span>»</span><small>SPRINT</small></button>
-        <button class="control-button" data-action="jump"><span>↑</span><small>JUMP</small></button>
-        <button class="control-button action-control" id="action-button" data-action="interact"><span>✦</span><small>ACTION</small></button>
+        <button class="control-button small-control" data-action="crouch"><span>⌄</span><small>Crouch</small></button>
+        <button class="control-button small-control" data-action="sprint"><span>»</span><small>Sprint</small></button>
+        <button class="control-button" data-action="jump"><span>↑</span><small>Jump</small></button>
+        <button class="control-button action-control" id="action-button" data-action="interact"><span>✦</span><small>Action</small></button>
       </div>
     </div>
-    <nav class="bottom-nav"><button data-action="missions">☷<small>MISSIONS</small></button><button data-action="inventory">▣<small>BAG</small></button><button data-action="emote">☺<small>EMOTE</small></button><button data-action="map">⌖<small>MAP</small></button></nav>
+    <nav class="bottom-nav"><button data-action="missions">Missions</button><button data-action="inventory">Bag</button><button data-action="emote">Wave</button></nav>
     <div id="modal"></div><div id="toast" role="status"></div>`;
   menuOpen = false;
   pauseOpen = false;
-  drawMinimap();
+  overlayModal = null;
+  mapTimer = 0;
+  directionTimer = 0;
+  document.querySelector('[data-action="crouch"]')?.classList.toggle('active', player.crouching);
+  document.querySelector('[data-action="sprint"]')?.classList.toggle('active', sprintHeld);
+  updateHud(0);
 }
 
 function applyControlSettings(): void {
@@ -289,8 +398,10 @@ function applyControlSettings(): void {
 }
 
 function renderPause(): void {
+  stopInput();
+  updateSave();
   overlay.innerHTML = `
-    <div class="pause-screen"><div class="pause-card"><p class="eyebrow">WILLOW CREEK HIGH</p><h1>TAKE A BREATHER</h1><p>Your school day is paused.</p>
+    <div class="pause-screen"><div class="pause-card"><p class="eyebrow">WILLOW CREEK HIGH</p><h1>Paused</h1><p>Your school day is paused.</p>
       <button class="button button-primary" data-action="resume">▶ &nbsp; BACK TO SCHOOL</button>
       <button class="button button-soft" data-action="missions">☷ &nbsp; MISSIONS</button>
       <button class="button button-soft" data-action="settings">⚙ &nbsp; SETTINGS</button>
@@ -302,27 +413,35 @@ function renderPause(): void {
 
 function enterGame(): void {
   gameStarted = true;
-  player.position.set(save.location.x, 0, save.location.z);
-  player.yaw = 0;
-  player.cameraYaw = 0;
+  ball.visible = flight > 0;
+  playerGroup.position.copy(player.position);
+  playerGroup.scale.y = player.crouching ? 0.76 : 1;
+  playerGroup.rotation.y = player.yaw;
+  updateCamera(0, true);
   renderHud();
-  notify('Welcome to Willow Creek High. Explore anywhere!');
+
   sound(440, 0.06);
   void soundContext?.resume();
   startMusic(false);
 }
 
 function openCharacter(): void {
-  makeModal('Make it your day', `
+  pendingOutfit = save.outfit;
+  makeModal(
+    'Make it your day',
+    `
     <div class="character-preview"><div class="preview-person outfit-${save.outfit}">☺</div></div>
     <label class="field-label">STUDENT NAME<input id="name-input" maxlength="18" value="${esc(save.playerName)}" /></label>
     <p class="field-label">CHOOSE YOUR OUTFIT</p>
     <div class="outfit-row">${[0, 1, 2, 3, 4].map((index) => `<button class="outfit-swatch outfit-${index} ${index === save.outfit ? 'selected' : ''}" data-outfit="${index}" aria-label="Outfit ${index + 1}"></button>`).join('')}</div>
-    <button class="button button-primary full-button" data-action="save-character">LOOKS GOOD</button>`);
+    <button class="button button-primary full-button" data-action="save-character">LOOKS GOOD</button>`,
+  );
 }
 
 function openSettings(): void {
-  makeModal('Game settings', `
+  makeModal(
+    'Game settings',
+    `
     <label class="setting-row"><span>CAMERA SENSITIVITY</span><input id="sensitivity" type="range" min="0.5" max="2" step="0.1" value="${save.settings.sensitivity}" /><b id="sensitivity-value">${save.settings.sensitivity.toFixed(1)}×</b></label>
     <label class="setting-row"><span>GRAPHICS</span><select id="graphics">${['Low', 'Medium', 'High', 'Ultra'].map((level) => `<option ${save.settings.graphics === level ? 'selected' : ''}>${level}</option>`).join('')}</select></label>
     <label class="setting-row"><span>MUSIC</span><input id="music-volume" type="range" min="0" max="100" step="1" value="${save.settings.music}" /></label>
@@ -331,7 +450,8 @@ function openSettings(): void {
     <label class="setting-row"><span>JOYSTICK POSITION</span><input id="joystick-offset" type="range" min="-40" max="40" step="2" value="${save.settings.joystickOffsetX}" /><b>${save.settings.joystickOffsetX}px</b></label>
     <label class="setting-row"><span>BUTTON POSITION</span><input id="buttons-offset" type="range" min="-40" max="40" step="2" value="${save.settings.buttonsOffsetX}" /><b>${save.settings.buttonsOffsetX}px</b></label>
     <label class="setting-row"><span>CONTROL HEIGHT</span><input id="controls-height" type="range" min="-30" max="30" step="2" value="${save.settings.controlsOffsetY}" /><b>${save.settings.controlsOffsetY}px</b></label>
-    <p class="modal-note">Changes are saved on this device. Lower graphics settings reduce shadows and resolution for smoother play.</p>`);
+    <p class="modal-note">Changes are saved on this device. Lower graphics settings reduce shadows and resolution for smoother play.</p>`,
+  );
 }
 
 function openMissions(): void {
@@ -339,18 +459,26 @@ function openMissions(): void {
   const unlocked = open.filter((mission) => mission.requiredLevel <= currentLevel());
   const locked = open.filter((mission) => mission.requiredLevel > currentLevel());
   const active = activeMission;
-  makeModal('Campus missions', `
+  makeModal(
+    'Campus missions',
+    `
     <p class="modal-note">${save.completed.length} of ${missions.length} activities completed · ${save.xp} XP earned</p>
     ${active ? `<div class="mission-current"><span>ACTIVE MISSION</span><strong>${esc(active.title)}</strong><p>${esc(active.description)}</p><button class="button button-primary" data-action="track-mission">KEEP TRACKING</button></div>` : ''}
-    <div class="mission-list">${unlocked.slice(0, 12).map((mission) => `<button class="mission-row" data-mission="${mission.id}"><span class="mission-number">${String(mission.id).padStart(2, '0')}</span><span><b>${esc(mission.title)}</b><small>${mission.category.toUpperCase()} · ${esc(mission.target)} · +${mission.xp} XP</small></span><i>›</i></button>`).join('') || '<p class="modal-note">Every mission complete. You are a campus legend!</p>'}</div>
+    <div class="mission-list">${unlocked.map((mission) => `<button class="mission-row" data-mission="${mission.id}"><span class="mission-number">${String(mission.id).padStart(2, '0')}</span><span><b>${esc(mission.title)}</b><small>${mission.category.toUpperCase()} · ${esc(mission.target)} · +${mission.xp} XP</small></span><i>›</i></button>`).join('') || '<p class="modal-note">Every mission complete. You are a campus legend!</p>'}</div>
     ${locked.length ? `<p class="modal-note">Next rank unlock: ${esc(locked[0]!.title)} at level ${locked[0]!.requiredLevel} (${locked.length} still locked).</p>` : ''}
-    <p class="modal-note">Story, side, daily, rival, prank, competition, chase, and secret activities unlock as your school reputation grows.</p>`);
+    <p class="modal-note">Story, side, daily, rival, prank, competition, chase, and secret activities unlock as your school reputation grows.</p>`,
+  );
 }
 
 function openInventory(): void {
-  makeModal('Your school bag', `
+  makeModal(
+    'Your school bag',
+    `
     <div class="inventory-stats"><div><b>${save.inventory.length}</b><small>ITEMS</small></div><div><b>${save.coins}</b><small>WILLOW COINS</small></div><div><b>${save.completed.length}</b><small>MISSIONS</small></div></div>
-    ${save.inventory.length ? `<div class="item-grid">${save.inventory.map((item, index) => `<div class="inventory-item"><span>${['📒', '🏀', '🔔', '✨'][index % 4]}</span><b>${esc(item)}</b></div>`).join('')}</div>` : '<div class="empty-bag">Your bag is ready for its first adventure.<br>Explore and interact to collect school keepsakes!</div>'}`);
+    <p class="modal-note">Campus coins found · ${save.tokens.length} / ${tokens.length}</p>
+    <div class="mission-list">${gear.map((item, i) => `<button class="mission-row" data-gear="${i}" ${save.gear.includes(i) || save.coins < item.cost ? 'disabled' : ''}><span class="mission-number">✦</span><span><b>${item.name}</b><small>${item.effect}</small></span><b>${save.gear.includes(i) ? 'Equipped' : '● ' + item.cost}</b></button>`).join('')}</div>
+    ${save.inventory.length ? `<div class="item-grid">${save.inventory.map((item, index) => `<div class="inventory-item"><span>${['📒', '🏀', '🔔', '✨'][index % 4]}</span><b>${esc(item)}</b></div>`).join('')}</div>` : '<div class="empty-bag">Your bag is ready for its first adventure.<br>Explore and interact to collect school keepsakes!</div>'}`,
+  );
 }
 
 function openAchievements(): void {
@@ -359,138 +487,242 @@ function openAchievements(): void {
     ['Campus Explorer', 'Complete 5 activities.', save.completed.length >= 5],
     ['Busy Bee', 'Complete 15 activities.', save.completed.length >= 15],
     ['School Celebrity', 'Reach level 10.', currentLevel() >= 10],
-    ['Clean Getaway', 'Finish a chase with no trouble.', save.trouble === 0 && save.completed.some((id) => missions[id - 1]?.kind === 'chase')],
+    [
+      'Clean Getaway',
+      'Finish a chase with no trouble.',
+      save.trouble === 0 && save.completed.some((id) => missions[id - 1]?.kind === 'chase'),
+    ],
     ['Ultimate Chaos King', 'Reach level 100.', currentLevel() >= 100],
   ] as const;
-  makeModal('Hall of fame', `<div class="achievement-list">${items.map(([name, description, done]) => `<div class="achievement-row ${done ? 'unlocked' : ''}"><span>${done ? '★' : '☆'}</span><div><b>${name}</b><small>${description}</small></div><strong>${done ? 'EARNED' : 'LOCKED'}</strong></div>`).join('')}</div>`);
+  makeModal(
+    'Hall of fame',
+    `<div class="achievement-list">${items.map(([name, description, done]) => `<div class="achievement-row ${done ? 'unlocked' : ''}"><span>${done ? '★' : '☆'}</span><div><b>${name}</b><small>${description}</small></div><strong>${done ? 'EARNED' : 'LOCKED'}</strong></div>`).join('')}</div>`,
+  );
 }
 
 function openMap(): void {
-  const list = world.landmarks.map((landmark) => `<div class="map-list-row"><span class="map-dot"></span><b>${esc(landmark.name)}</b><small>${Math.round(player.position.distanceTo(landmark.position))}m</small></div>`).join('');
-  makeModal('Campus directory', `<div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`);
+  const list = world.landmarks
+    .map(
+      (landmark) =>
+        `<div class="map-list-row"><span class="map-dot"></span><b>${esc(landmark.name)}</b><small>${Math.round(player.position.distanceTo(landmark.position))}m</small></div>`,
+    )
+    .join('');
+  makeModal(
+    'Campus directory',
+    `<div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`,
+  );
   drawLargeMap();
 }
 
 function openCredits(): void {
-  makeModal('Credits', `<p class="credits-copy"><b>School Simulator 3D</b><br>An original Willow Creek High campus sandbox.<br><br>Procedural 3D environment, characters, and synthesized sounds are created in code. No network connection or third-party game assets are required.<br><br>Built with Three.js, TypeScript, Vite, and Capacitor.</p>`);
+  makeModal(
+    'Credits',
+    `<p class="credits-copy"><b>School Simulator 3D</b><br>An original Willow Creek High campus sandbox.<br><br>Procedural 3D environment, characters, and synthesized sounds are created in code. No network connection or third-party game assets are required.<br><br>Built with Three.js, TypeScript, Vite, and Capacitor.</p>`,
+  );
 }
 
-function setMission(mission: Mission): void {
-  activeMission = mission;
+function pin(m: Mission | null) {
+  activeMission = m;
+  stages = m ? itinerary(m, world.landmarks) : [];
+  stage = 0;
+  practice = false;
+  aim = -1;
+  flight = competitionTimer = chaseTimer = directionTimer = 0;
+  ball.visible = false;
+}
+function nextMission() {
+  return missions.find((m) => !save.completed.includes(m.id) && m.requiredLevel <= currentLevel()) ?? null;
+}
+function setMission(m: Mission) {
+  if (save.completed.includes(m.id) || m.requiredLevel > currentLevel()) return;
+  if (activeMission !== m) pin(m);
   closeModal();
-  if (!menuOpen) renderHud();
-  notify(`Mission pinned: ${mission.title}`);
-}
-
-function nearestLandmark(): { name: string; distance: number } {
-  const closest = world.landmarks
-    .map((landmark) => ({ name: landmark.name, distance: player.position.distanceTo(landmark.position) }))
-    .sort((a, b) => a.distance - b.distance)[0];
-  return closest ?? { name: 'Campus', distance: 999 };
-}
-
-function nearestInteractive(): { name: string; distance: number; kind: string } {
-  const closest = world.interactive
-    .map((item) => ({ name: item.name, distance: player.position.distanceTo(item.position), kind: item.kind }))
-    .sort((a, b) => a.distance - b.distance)[0];
-  return closest ?? { name: 'Campus', distance: 999, kind: 'interact' };
-}
-
-function missionTargetNear(mission: Mission, radius = 5): boolean {
-  return world.landmarks.some((landmark) => landmark.name === mission.target && player.position.distanceTo(landmark.position) <= radius)
-    || world.interactive.some((item) => item.name === mission.target && player.position.distanceTo(item.position) <= radius);
-}
-
-function completeMission(mission: Mission): void {
-  if (save.completed.includes(mission.id)) return;
-  const oldLevel = currentLevel();
-  save.completed.push(mission.id);
-  save.xp += mission.xp;
-  save.coins += mission.coins;
-  const newLevel = currentLevel();
-  if (mission.kind === 'collect' || mission.kind === 'secret') {
-    const reward = mission.kind === 'secret' ? 'Secret keepsake' : `${mission.target} keepsake`;
-    if (save.inventory.length < 24) save.inventory.push(reward);
-  }
-  if (mission.kind === 'prank') save.trouble = Math.min(5, save.trouble + 1);
-  if (mission.kind === 'chase' && save.trouble > 0) save.trouble = Math.max(0, save.trouble - 1);
-  if (mission.kind === 'chase') chaseTimer = 0;
-  if (mission.kind === 'competition') competitionTimer = 0;
-  player.stamina = Math.min(100, player.stamina + 25);
-  if (activeMission?.id === mission.id) {
-    const next = missions.find((candidate) => !save.completed.includes(candidate.id) && candidate.requiredLevel <= currentLevel());
-    activeMission = next ?? null;
-  }
-  updateSave();
-  playJingle();
-  notify(`✦ ${mission.title} complete! +${mission.xp} XP · +${mission.coins} coins`);
-  if (newLevel > oldLevel) window.setTimeout(() => notify(`LEVEL UP! You are now ${rankForLevel(newLevel)}.`), 1200);
   renderHud();
+  updateSave();
 }
-
-function doAction(): void {
-  sound(480, 0.08, 'triangle');
-  const nearby = nearestInteractive();
-  const nearest = nearestLandmark();
-  const target = activeMission;
-  if (target && missionTargetNear(target, 7)) {
-    if (target.kind === 'chase') {
-      if (chaseTimer === 0) {
-        save.trouble = Math.max(3, save.trouble);
-        chaseTimer = 0.001;
-        notify('Playful prefect chase! Keep moving and lose them for a few seconds.');
-        updateSave();
-      }
-      return;
-    }
-    if (target.kind === 'competition') {
-      if (competitionTimer <= 0) {
-        competitionTimer = 5;
-        notify('Quick school competition! Tap ACTION once more before the timer runs out.');
-        return;
-      }
-      completeMission(target);
-      return;
-    }
-    completeMission(target);
+function completeMission(m: Mission) {
+  if (m !== activeMission || save.completed.includes(m.id) || m.requiredLevel > currentLevel()) return;
+  const before = currentLevel();
+  save.completed.push(m.id);
+  save.xp += m.xp;
+  save.coins += m.coins;
+  if (m.kind === 'collect' || m.kind === 'secret') save.inventory.push(m.title);
+  if (m.kind === 'prank') save.trouble = Math.min(5, save.trouble + 1);
+  if (m.kind === 'chase') save.trouble = 0;
+  player.stamina = Math.min(100, player.stamina + 28);
+  pin(nextMission());
+  updateSave();
+  celebrate();
+  playJingle();
+  // Keep the joystick mounted while crossing a checkpoint with a thumb down.
+  const rank = document.querySelector('.rank-pill')!;
+  rank.querySelector('span')!.textContent = 'LV ' + currentLevel();
+  rank.querySelector('strong')!.textContent = rankForLevel(currentLevel());
+  rank.querySelector('i')!.style.width =
+    (currentLevel() === 100 ? 100 : (100 * xpIntoLevel()) / xpToNextLevel(currentLevel())) + '%';
+  document.querySelector('.coin-pill')!.textContent = '● ' + save.coins;
+  const next = nextMission();
+  document.querySelector('.objective-card small')!.textContent = next ? 'MISSION ' + next.id : 'FREE PLAY';
+  document.querySelector('.objective-card strong')!.textContent = next?.title ?? 'Campus legend';
+  notify(
+    (next ? (before < currentLevel() ? 'Level ' + currentLevel() + '! ' : 'Complete! ') : 'All 50 complete! ') +
+      '+' +
+      m.xp +
+      ' XP · +' +
+      m.coins +
+      ' coins',
+  );
+}
+function near() {
+  const target = stages[stage]?.at;
+  if (!target || player.position.distanceTo(target) > 2.25) return false;
+  const origin = player.position.clone();
+  origin.y += 1.18;
+  const dir = target.clone().sub(player.position);
+  const length = dir.length();
+  return length < 0.1 || clearance(origin, dir.normalize(), length, world.blockers) >= length - 0.01;
+}
+function doAction() {
+  const m = activeMission;
+  if (flight || chaseTimer || competitionTimer) return;
+  if (aim >= 0) {
+    scored = onTarget(aimValue(aim), save.gear.includes(2));
+    aim = -1;
+    flight = 1;
+    shotStart.copy(player.position);
+    shotStart.y += 1.8;
+    ball.position.copy(shotStart);
+    ball.visible = true;
+    if (!scored) shotEnd.z += shotEnd.x < 0 ? 1.55 : 5;
+    sound(320);
     return;
   }
-  if (nearby.distance <= 4.5) {
-    if (nearby.name === 'Principal Office' && save.trouble > 0) {
-      save.trouble = 0;
-      updateSave();
-      renderHud();
-      notify('Detention challenge complete. Trouble cleared — back to class!');
-      sound(392, 0.22, 'triangle');
+  if (m && near()) {
+    if (m.kind === 'reach') {
+      notify([8, 42].includes(m.id) ? 'Crouch inside the ring' : 'Step into the ring');
       return;
     }
-    if (nearby.kind === 'prank') {
-      save.trouble = Math.min(5, save.trouble + 1);
-      notify(`A harmless prank! Trouble level ${save.trouble}/5.`);
-    } else {
-      notify(`You checked out ${nearby.name}. Find a matching mission to make it count!`);
+    if (m.kind === 'chase') {
+      const prefect = npcs[0]!;
+      prefect.actor.position.set(1, 0.15, -10);
+      prefect.pause = 0;
+      save.trouble = Math.max(3, save.trouble);
+      chaseTimer = 10;
+      grace = 1;
+      notify('Run! Stay clear of the red cap for 10 seconds.');
+      return;
     }
-    const matched = missions.find((mission) => !save.completed.includes(mission.id) && mission.target === nearby.name);
-    if (matched && !target) activeMission = matched;
-    if (nearby.kind === 'collect' && save.inventory.length < 24) save.inventory.push(`${nearby.name} keepsake`);
+    if (isShot(m.id)) {
+      beginShot(m);
+      return;
+    }
+    if (stage + 1 < stages.length) {
+      stage++;
+      directionTimer = 0;
+      sound(720);
+      if (isRace(m.id)) {
+        competitionTimer = m.id === 18 ? 32 : 13;
+        notify('Run through the gold gates!');
+      } else notify('Found it! Next stop · ' + stages[stage]!.label);
+      return;
+    }
+    completeMission(m);
+    return;
+  }
+  const place = world.landmarks.find((p) => p.position.distanceTo(player.position) < 3);
+  if (place?.name === 'Principal Office' && save.trouble) {
+    save.trouble = 0;
     updateSave();
-    renderHud();
+    notify('Hall pass checked. Trouble cleared!');
     return;
   }
-  const targetMission = missions.find((mission) => !save.completed.includes(mission.id) && missionTargetNear(mission, 5));
-  if (targetMission) {
-    activeMission = targetMission;
-    completeMission(targetMission);
+  if (place?.name === 'Basketball Court' || place?.name === 'Football Ground') {
+    const practice = missions[place.name === 'Basketball Court' ? 5 : 38]!;
+    if (save.completed.includes(practice.id) && player.position.distanceTo(place.position) < 2.2) {
+      beginShot(practice);
+      return;
+    }
+  }
+  if (npcs.some((n) => n.actor.position.distanceTo(player.position) < 3)) {
+    triggerEmote();
+    notify('Hey, ' + save.playerName + '! See you at lunch.');
     return;
   }
-  notify(`${nearest.name} · ${Math.round(nearest.distance)}m away. Keep exploring!`);
+  notify(m ? stages[stage]!.label + ' · Follow the gold arrow' : 'All activities complete. Explore the campus!');
+}
+let practice = false;
+function beginShot(m: Mission) {
+  practice = save.completed.includes(m.id);
+  aim = 0;
+  stopInput();
+  if (m.id === 6) shotEnd.set(-27.74, 3.22, 8);
+  else shotEnd.set(17, 1.4, 72);
+  player.cameraYaw = Math.atan2(player.position.x - shotEnd.x, player.position.z - shotEnd.z);
+  player.yaw = player.cameraYaw + Math.PI;
+  player.cameraPitch = 0.04;
+  wave = 0.75;
+}
+function updateActivity(dt: number) {
+  const m = activeMission;
+  if (aim >= 0) {
+    aim += dt;
+    return;
+  }
+  if (flight) {
+    flight = Math.max(0, flight - dt);
+    const t = 1 - flight;
+    ball.position.lerpVectors(shotStart, shotEnd, t);
+    ball.position.y += 4 * t * (1 - t) * (shotEnd.x < 0 ? 2.1 : 1.25);
+    if (!flight) {
+      ball.visible = false;
+      if (practice) {
+        practice = false;
+        if (scored) {
+          celebrate();
+          playJingle();
+          notify('Nice shot!');
+        } else notify('Missed! Try again.');
+      } else if (scored && m) completeMission(m);
+      else notify('Close! Tap Aim to retry.');
+    }
+    return;
+  }
+  if (!m) return;
+  if (chaseTimer) {
+    chaseTimer = Math.max(0, chaseTimer - dt);
+    grace -= dt;
+    if (grace <= 0 && npcs[0]!.actor.position.distanceTo(player.position) < 1.38) {
+      chaseTimer = 0;
+      save.trouble = 0;
+      notify('Tagged! Return to the lockers to retry.');
+    } else if (!chaseTimer) completeMission(m);
+    return;
+  }
+  if (competitionTimer) {
+    competitionTimer = Math.max(0, competitionTimer - dt);
+    if (!competitionTimer) {
+      stage = 0;
+      directionTimer = 0;
+      notify('Time up! Return to the start to try again.');
+    } else if (near()) {
+      if (stage === stages.length - 1) completeMission(m);
+      else {
+        stage++;
+        directionTimer = 0;
+        sound(660);
+      }
+    }
+    return;
+  }
+  if (m.kind === 'reach' && player.grounded && near() && (![8, 42].includes(m.id) || player.crouching))
+    completeMission(m);
 }
 
 function doJump(): void {
-  if (!player.grounded) return;
+  if (!player.grounded || aim >= 0 || flight) return;
   player.velocityY = 7.3;
   player.grounded = false;
-  jumpQueued = false;
+
   sound(260, 0.08, 'triangle');
 }
 
@@ -501,8 +733,7 @@ function toggleCrouch(): void {
 }
 
 function triggerEmote(): void {
-  playerGroup.rotation.z = -0.3;
-  window.setTimeout(() => { playerGroup.rotation.z = 0; }, 300);
+  wave = 1.1;
   sound(740, 0.16, 'sine');
   notify('You give the campus a confident wave.');
 }
@@ -512,75 +743,95 @@ function touchMovement(event: PointerEvent): void {
   const dx = event.clientX - joyOrigin.x;
   const dy = event.clientY - joyOrigin.y;
   const length = Math.max(1, Math.hypot(dx, dy));
-  const strength = Math.min(48, length) / 48;
+  const radius = (document.querySelector('#joystick')?.getBoundingClientRect().width || 110) * 0.38;
+  const strength = THREE.MathUtils.clamp((length / radius - 0.09) / 0.91, 0, 1);
   joyAxis = { x: (dx / length) * strength, y: (dy / length) * strength };
   const knob = document.querySelector<HTMLDivElement>('#joy-knob');
   if (knob) knob.style.transform = `translate(${joyAxis.x * 32}px, ${joyAxis.y * 32}px)`;
 }
 
-function drawMinimap(canvasId = 'minimap', dimension = 160): void {
-  const canvas = document.querySelector<HTMLCanvasElement>(`#${canvasId}`);
-  const context = canvas?.getContext('2d');
-  if (!canvas || !context) return;
-  context.clearRect(0, 0, dimension, dimension);
-  context.fillStyle = '#d9e8d5';
-  context.beginPath();
-  context.arc(dimension / 2, dimension / 2, dimension * 0.48, 0, Math.PI * 2);
-  context.fill();
-  context.save();
-  context.beginPath();
-  context.arc(dimension / 2, dimension / 2, dimension * 0.46, 0, Math.PI * 2);
-  context.clip();
-  context.translate(dimension / 2 - (player.position.x / 120) * dimension, dimension / 2 - ((player.position.z + 4) / 170) * dimension);
-  const scale = dimension / 120;
-  context.scale(scale, scale);
-  context.fillStyle = '#e6b989';
-  context.fillRect(-25, -40, 50, 25);
-  context.fillStyle = '#bc8661';
-  context.fillRect(-43, -30, 14, 17);
-  context.fillRect(29, -30, 14, 17);
-  context.fillStyle = '#78a97a';
-  context.fillRect(-20, 28, 40, 27);
-  context.fillStyle = '#9eafb1';
-  context.fillRect(-3, -50, 6, 125);
-  for (const landmark of world.landmarks) {
-    context.fillStyle = landmark.kind === 'secret' ? '#e69959' : landmark.kind === 'building' ? '#785d83' : '#4e9a80';
-    context.beginPath();
-    context.arc(landmark.position.x, landmark.position.z, 1.5, 0, Math.PI * 2);
-    context.fill();
+function drawMinimap(id = 'minimap', size = 176) {
+  const ctx = document.querySelector<HTMLCanvasElement>('#' + id)?.getContext('2d');
+  if (!ctx) return;
+  const big = id === 'large-map',
+    zoom = size / (big ? 173 : 66),
+    p = player.position;
+  ctx.save();
+  ctx.fillStyle = '#9dd478';
+  ctx.fillRect(0, 0, size, size);
+  ctx.translate(size / 2, size / 2);
+  ctx.scale(zoom, zoom);
+  ctx.translate(big ? 0 : -p.x, big ? -20 : -p.z);
+  ctx.fillStyle = '#feebc8';
+  ctx.fillRect(-5, -16, 10, 79);
+  ctx.fillRect(-58, -4, 116, 8);
+  ctx.fillRect(-25, -14, 50, 6);
+  ctx.fillStyle = '#76879c';
+  ctx.fillRect(-39, 25, 78, 4);
+  ctx.fillStyle = '#37a471';
+  ctx.fillRect(-19, 59, 38, 26);
+  ctx.fillStyle = '#42a8e0';
+  ctx.fillRect(-41, 4, 14, 8);
+  const dot = (x: number, z: number, r: number, c: string) => {
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.arc(x, z, r, 0, 7);
+    ctx.fill();
+  };
+  dot(0, 43, 3.55, '#42a8e0');
+  ctx.fillStyle = '#db7350';
+  ctx.fillRect(-25, -40, 50, 24);
+  for (const x of [-41, 27]) for (const z of [-28, -4, 13]) ctx.fillRect(x, z, 14, z === -28 ? 13 : 9);
+  for (const npc of npcs)
+    dot(npc.actor.position.x, npc.actor.position.z, 1.25, npc === npcs[0] ? '#be273d' : '#fff');
+  const target = stages[stage]?.at;
+  if (target && !chaseTimer) {
+    ctx.strokeStyle = '#8c551a';
+    ctx.lineWidth = 1;
+    ctx.setLineDash([1, 1]);
+    ctx.beginPath();
+    ctx.moveTo(p.x, p.z);
+    ctx.lineTo(route.x, route.z);
+    ctx.stroke();
+    dot(target.x, target.z, 3, '#7f4307');
+    dot(target.x, target.z, 2.25, '#ffde36');
   }
-  for (const npc of npcs) {
-    context.fillStyle = '#e27068';
-    context.beginPath();
-    context.arc(npc.actor.position.x, npc.actor.position.z, 1.4, 0, Math.PI * 2);
-    context.fill();
-  }
-  context.restore();
-  context.fillStyle = '#e04f68';
-  context.beginPath();
-  context.arc(dimension / 2, dimension / 2, dimension * 0.035, 0, Math.PI * 2);
-  context.fill();
-  context.fillStyle = '#fff';
-  context.beginPath();
-  context.arc(dimension / 2, dimension / 2, dimension * 0.016, 0, Math.PI * 2);
-  context.fill();
-  context.strokeStyle = '#fff';
-  context.lineWidth = 2;
-  context.beginPath();
-  context.arc(dimension / 2, dimension / 2, dimension * 0.48, 0, Math.PI * 2);
-  context.stroke();
+  ctx.translate(p.x, p.z);
+  ctx.rotate(-player.cameraYaw);
+  ctx.fillStyle = '#184a99';
+  ctx.beginPath();
+  ctx.moveTo(0, -4);
+  ctx.lineTo(2.8, 3);
+  ctx.lineTo(0, 2);
+  ctx.lineTo(-2.8, 3);
+  ctx.closePath();
+  ctx.fill();
+  ctx.setLineDash([]);
+  ctx.lineWidth = 0.7;
+  ctx.strokeStyle = 'white';
+  ctx.stroke();
+  ctx.restore();
 }
-
-function drawLargeMap(): void {
+function drawLargeMap() {
   drawMinimap('large-map', 320);
 }
-
-function populateMenu(): void {
+function previewCampus() {
+  camera.fov = 49;
+  camera.updateProjectionMatrix();
+  camera.position.set(1, 1.37, 9.6);
+  camera.lookAt(-2.8, 4.41, -16);
+  playerGroup.position.set(camera.aspect < 1 ? 0.44 : 1 + camera.aspect * 1.22 - 0.65, 0.15, 5.04);
+  playerGroup.visible = true;
+  playerGroup.rotation.y = -0.52;
+  playerGroup.scale.y = 1;
+  pose(playerGroup, 0, 0);
+  missionMarker.visible = false;
+  sparkle.visible = false;
+  ball.visible = false;
+}
+function populateMenu() {
   renderMenu();
-  player.position.set(0, 0, 4);
-  playerGroup.position.copy(player.position);
-  camera.position.set(0, 8, 24);
-  camera.lookAt(0, 2, -19);
+  previewCampus();
   startMusic(true);
 }
 
@@ -589,15 +840,13 @@ function handleAction(action: string): void {
     enterGame();
     return;
   }
-  if (action === 'continue') {
-    enterGame();
-    return;
-  }
+
   if (action === 'pause') {
     renderPause();
     return;
   }
   if (action === 'menu') {
+    updateSave();
     populateMenu();
     return;
   }
@@ -605,55 +854,102 @@ function handleAction(action: string): void {
     closeModal();
     return;
   }
-  if (action === 'character') { openCharacter(); return; }
+  if (action === 'character') {
+    openCharacter();
+    return;
+  }
   if (action === 'save-character') {
+    save.outfit = pendingOutfit;
     const input = document.querySelector<HTMLInputElement>('#name-input');
     if (input?.value.trim()) save.playerName = input.value.trim().slice(0, 18);
     updateSave();
-    while (playerGroup.children.length) {
-      const child = playerGroup.children[0];
-      if (child) playerGroup.remove(child);
-    }
-    const replacement = createStudent(save.outfit);
-    for (const child of [...replacement.children]) playerGroup.add(child.clone());
+    world.scene.remove(playerGroup);
+    playerGroup.getObjectByName('body')?.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) obj.geometry.dispose();
+    });
+    playerGroup = createStudent(save.outfit);
+    world.scene.add(playerGroup);
+    viewportResize();
     closeModal();
     notify(`Looking good, ${save.playerName}!`);
     return;
   }
-  if (action === 'settings') { openSettings(); return; }
-  if (action === 'achievements') { openAchievements(); return; }
-  if (action === 'credits') { openCredits(); return; }
-  if (action === 'missions') { openMissions(); return; }
-  if (action === 'track-mission') { closeModal(); return; }
-  if (action === 'inventory') { openInventory(); return; }
-  if (action === 'map') { openMap(); return; }
-  if (action === 'interact') { doAction(); return; }
-  if (action === 'jump') { jumpQueued = true; doJump(); return; }
+  if (action === 'settings') {
+    openSettings();
+    return;
+  }
+  if (action === 'achievements') {
+    openAchievements();
+    return;
+  }
+  if (action === 'credits') {
+    openCredits();
+    return;
+  }
+  if (action === 'missions') {
+    openMissions();
+    return;
+  }
+  if (action === 'track-mission') {
+    closeModal();
+    return;
+  }
+  if (action === 'inventory') {
+    openInventory();
+    return;
+  }
+  if (action === 'map') {
+    openMap();
+    return;
+  }
+  if (action === 'interact') {
+    doAction();
+    return;
+  }
+  if (action === 'jump') {
+    doJump();
+    return;
+  }
   if (action === 'sprint') {
     sprintHeld = !sprintHeld;
     document.querySelector('[data-action="sprint"]')?.classList.toggle('active', sprintHeld);
     return;
   }
-  if (action === 'crouch') { toggleCrouch(); return; }
-  if (action === 'emote') { triggerEmote(); return; }
+  if (action === 'crouch') {
+    toggleCrouch();
+    return;
+  }
+  if (action === 'emote') {
+    triggerEmote();
+    return;
+  }
 }
 
 overlay.addEventListener('click', (event) => {
   const target = event.target as HTMLElement;
   const actionElement = target.closest<HTMLElement>('[data-action]');
+  if (event instanceof PointerEvent && event.pointerType === 'touch' && target.closest('.control-button')) return;
   const action = actionElement?.dataset.action;
   if (action) {
     if (!soundContext && menuOpen) sound(587.33, 0.08);
     if (soundContext && musicTimer === 0) startMusic(menuOpen);
     handleAction(action);
   }
+  const gearButton = target.closest<HTMLElement>('[data-gear]');
+  if (gearButton && buyGear(save, Number(gearButton.dataset.gear))) {
+    updateSave();
+    document.querySelector('.coin-pill')!.textContent = '● ' + save.coins;
+    sound(720);
+    openInventory();
+    return;
+  }
   const outfitElement = target.closest<HTMLElement>('[data-outfit]');
   if (outfitElement?.dataset.outfit) {
-    save.outfit = Number(outfitElement.dataset.outfit);
+    pendingOutfit = Number(outfitElement.dataset.outfit);
     document.querySelectorAll('.outfit-swatch').forEach((swatch) => swatch.classList.remove('selected'));
     outfitElement.classList.add('selected');
     const preview = document.querySelector<HTMLElement>('.preview-person');
-    if (preview) preview.className = `preview-person outfit-${save.outfit}`;
+    if (preview) preview.className = `preview-person outfit-${pendingOutfit}`;
   }
   const missionElement = target.closest<HTMLElement>('[data-mission]');
   if (missionElement?.dataset.mission) {
@@ -704,25 +1000,31 @@ overlay.addEventListener('change', (event) => {
   const target = event.target;
   if (target instanceof HTMLSelectElement && target.id === 'graphics') {
     save.settings.graphics = target.value;
-    const settings = { Low: 0.82, Medium: 1.05, High: 1.45, Ultra: 1.8 } as const;
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, settings[target.value as keyof typeof settings] ?? 1.45));
-    renderer.shadowMap.enabled = target.value !== 'Low';
-    renderer.shadowMap.type = target.value === 'Ultra' ? THREE.PCFShadowMap : THREE.BasicShadowMap;
+    viewportResize();
     updateSave();
   }
 });
 
 overlay.addEventListener('pointerdown', (event) => {
   const target = event.target as HTMLElement;
-  if (target.closest('#joystick')) {
+  if (menuOpen || pauseOpen || overlayModal) return;
+  const control = target.closest<HTMLElement>('.control-button');
+  if (control && event.pointerType === 'touch') {
+    event.preventDefault();
+    handleAction(control.dataset.action!);
+    return;
+  }
+  if (target.closest('#joystick') && joystickPointer === null) {
     event.preventDefault();
     joystickPointer = event.pointerId;
-    joyOrigin = { x: event.clientX, y: event.clientY };
+    const rect = target.closest('#joystick')!.getBoundingClientRect();
+    joyOrigin = { x: rect.left + rect.width / 2, y: rect.top + rect.height / 2 };
     (target.closest('#joystick') as HTMLElement).setPointerCapture(event.pointerId);
     touchMovement(event);
     return;
   }
-  if (event.clientX > window.innerWidth * 0.38 && !target.closest('button, input, select, .modal-card, .objective-card, .minimap')) {
+  if (!cameraDragging && !target.closest('button, input, select, #joystick') && aim < 0 && !flight) {
+    overlay.setPointerCapture(event.pointerId);
     cameraDragging = { x: event.clientX, y: event.clientY, id: event.pointerId };
   }
 });
@@ -734,7 +1036,11 @@ overlay.addEventListener('pointermove', (event) => {
     const dx = event.clientX - cameraDragging.x;
     const dy = event.clientY - cameraDragging.y;
     player.cameraYaw -= dx * 0.006 * save.settings.sensitivity;
-    player.cameraPitch = THREE.MathUtils.clamp(player.cameraPitch + dy * 0.0025 * save.settings.sensitivity, -0.05, 0.9);
+    player.cameraPitch = THREE.MathUtils.clamp(
+      player.cameraPitch + dy * 0.0035 * save.settings.sensitivity,
+      -0.12,
+      0.85,
+    );
     cameraDragging = { x: event.clientX, y: event.clientY, id: event.pointerId };
   }
 });
@@ -751,30 +1057,43 @@ function stopPointer(event: PointerEvent): void {
 overlay.addEventListener('pointerup', stopPointer);
 overlay.addEventListener('pointercancel', stopPointer);
 
-window.addEventListener('keydown', (event) => {
-  keys.add(event.key.toLowerCase());
-  if (event.key === 'Escape' || event.key.toLowerCase() === 'p') {
-    if (overlayModal) closeModal();
-    else if (gameStarted && !menuOpen) renderPause();
-    else if (pauseOpen) enterGame();
-  }
-  if (event.key.toLowerCase() === 'e') doAction();
-  if (event.key === ' ' && gameStarted) doJump();
-});
-window.addEventListener('keyup', (event) => {
-  keys.delete(event.key.toLowerCase());
-});
-window.addEventListener('blur', () => {
+function stopInput() {
   keys.clear();
+  joystickPointer = null;
+  cameraDragging = null;
+  joyAxis = { x: 0, y: 0 };
   sprintHeld = false;
-});
-
-const backListener = App.addListener('backButton', () => {
+  horizontalVelocity.set(0, 0, 0);
+  const knob = document.getElementById('joy-knob');
+  if (knob) knob.style.transform = '';
+  document.querySelector('[data-action="sprint"]')?.classList.remove('active');
+}
+overlay.addEventListener('lostpointercapture', stopPointer);
+function back() {
   if (overlayModal) closeModal();
-  else if (gameStarted && !menuOpen) renderPause();
-  else populateMenu();
+  else if (pauseOpen) enterGame();
+  else if (!menuOpen) renderPause();
+}
+window.addEventListener('keydown', (e) => {
+  if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
+  const key = e.key.toLowerCase();
+  if (key === 'escape' || key === 'p') {
+    back();
+    return;
+  }
+  if (menuOpen || pauseOpen || overlayModal) return;
+  keys.add(key);
+  if (key === 'e') doAction();
+  if (key === 'c') toggleCrouch();
+  if (key === 'm') openMap();
+  if (key === ' ') {
+    e.preventDefault();
+    doJump();
+  }
 });
-void backListener.catch((error: unknown) => console.info('Native back handler is unavailable in browser mode.', error));
+window.addEventListener('keyup', (e) => keys.delete(e.key.toLowerCase()));
+window.addEventListener('blur', stopInput);
+void App.addListener('backButton', back).catch(() => {});
 
 const viewportResize = () => {
   const width = window.innerWidth;
@@ -782,203 +1101,250 @@ const viewportResize = () => {
   camera.aspect = width / height;
   camera.updateProjectionMatrix();
   renderer.setSize(width, height);
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, save.settings.graphics === 'Low' ? 0.82 : 1.65));
+  const quality = ['Low', 'Medium', 'High', 'Ultra'].indexOf(save.settings.graphics);
+  renderer.setPixelRatio(Math.min(devicePixelRatio || 1, [0.8, 1.1, 1.45, 1.8][quality] ?? 1));
+  renderer.shadowMap.enabled = quality > 0;
+  renderer.shadowMap.autoUpdate = quality >= 2;
+  for (const group of [playerGroup, npcContainer])
+    group.traverse((part) => {
+      if (part instanceof THREE.Mesh && !part.material.transparent) part.castShadow = quality >= 2;
+    });
+  renderer.shadowMap.needsUpdate = true;
+  if (menuOpen) previewCampus();
 };
 window.addEventListener('resize', viewportResize);
 document.addEventListener('contextmenu', (event) => event.preventDefault());
 
-function updateHud(delta: number): void {
-  const stamina = document.querySelector<HTMLDivElement>('#stamina-bar');
-  if (stamina) stamina.style.width = `${player.stamina}%`;
-  const clockLabel = document.querySelector<HTMLSpanElement>('#clock-label');
-  if (clockLabel) {
-    dayClock = (dayClock + delta * 0.02) % 24;
-    const hour = Math.floor(dayClock);
-    const minute = Math.floor((dayClock % 1) * 60);
-    clockLabel.textContent = `${String(hour % 12 || 12).padStart(2, '0')}:${String(minute).padStart(2, '0')} ${hour >= 12 ? 'PM' : 'AM'}`;
-    if (hour !== lastBellHour) {
-      lastBellHour = hour;
-      if (hour >= 8 && hour <= 15) {
-        sound(880, 0.28);
-        window.setTimeout(() => sound(659.25, 0.24), 260);
-        notify('School bell! Check the timetable and head to your next activity.');
-      }
-    }
-    const sunIntensity = THREE.MathUtils.clamp(Math.sin(((dayClock - 6) / 12) * Math.PI), 0.12, 1);
-    currentSky.copy(nightSky).lerp(daylightSky, sunIntensity);
-    world.scene.background = currentSky;
-    if (world.scene.fog instanceof THREE.Fog) world.scene.fog.color.copy(currentSky);
-    const sun = world.scene.children.find((child): child is THREE.DirectionalLight => child instanceof THREE.DirectionalLight);
-    const ambient = world.scene.children.find((child): child is THREE.HemisphereLight => child instanceof THREE.HemisphereLight);
-    if (sun) sun.intensity = 0.45 + sunIntensity * 2.7;
-    if (ambient) ambient.intensity = 0.55 + sunIntensity * 1.5;
+function updateHud(dt: number) {
+  dayClock = (dayClock + dt * 0.02) % 24;
+  const hour = Math.floor(dayClock),
+    minute = Math.floor((dayClock % 1) * 60);
+  if (hour !== lastBellHour) {
+    lastBellHour = hour;
+    if (hour >= 8 && hour <= 15) sound(880, 0.3);
   }
-  const actionButton = document.querySelector<HTMLButtonElement>('#action-button');
-  const nearby = nearestInteractive();
-  if (actionButton) {
-    actionButton.classList.toggle('ready', nearby.distance < 5);
-    const label = actionButton.querySelector('small');
-    if (label) label.textContent = nearby.distance < 5 ? (nearby.kind === 'prank' ? 'PRANK' : 'INTERACT') : 'ACTION';
-  }
-  const markerTarget = activeMission
-    ? world.landmarks.find((landmark) => landmark.name === activeMission?.target)
-      ?? world.interactive.find((item) => item.name === activeMission?.target)
-    : undefined;
-  missionMarker.visible = Boolean(markerTarget) && !menuOpen && !pauseOpen;
-  if (markerTarget) {
-    missionMarker.position.set(markerTarget.position.x, markerTarget.position.y + 2.4 + Math.sin(performance.now() * 0.003) * 0.22, markerTarget.position.z);
-    missionMarker.rotation.y += delta * 0.9;
-  }
-  if (Math.floor(performance.now() / 1000) % 2 === 0) drawMinimap();
-}
-
-function updateNpcs(delta: number): void {
-  const troubleActive = save.trouble >= 3;
-  for (const [index, npc] of npcs.entries()) {
-    const location = npc.actor.position;
-    const chasePlayer = troubleActive && (npc.mood === 'prefect' || save.trouble >= 5);
-    if (chasePlayer) {
-      npc.destination.copy(player.position);
-      npc.speed = save.trouble >= 5 ? 2.8 : 2.2;
-    } else {
-      npc.pause -= delta;
-      if (npc.pause <= 0 && location.distanceTo(npc.destination) < 1.3) {
-        npc.destination.copy(npcWaypoints[Math.floor(Math.random() * npcWaypoints.length)]!);
-        npc.pause = 1.4 + Math.random() * 5;
-      }
+  const light = THREE.MathUtils.clamp(Math.sin(((dayClock - 6) * Math.PI) / 12) * 1.45, 0.12, 1);
+  currentSky.copy(nightSky).lerp(daylightSky, light);
+  world.scene.background = currentSky;
+  if (world.scene.fog instanceof THREE.Fog)
+    world.scene.fog.color.copy(currentSky).lerp(new THREE.Color(0xe9f7ff), light * 0.48);
+  world.sun.intensity = 0.33 + light * 1.65;
+  world.ambient.intensity = 0.81 + light * 0.91;
+  document.getElementById('clock-label')!.textContent =
+    String(hour).padStart(2, '0') + ':' + String(minute).padStart(2, '0');
+  document.getElementById('stamina-bar')!.style.width = player.stamina + '%';
+  document.querySelector('.stars')!.textContent = save.trouble
+    ? '★'.repeat(save.trouble) + '☆'.repeat(5 - save.trouble)
+    : '';
+  const m = activeMission,
+    target = stages[stage],
+    p = player.position;
+  const shot = aim >= 0 || flight > 0;
+  const ready = near() && !competitionTimer && !chaseTimer && m?.kind !== 'reach';
+  const action = document.getElementById('action-button')!;
+  action.classList.toggle('ready', ready || shot);
+  action.querySelector('small')!.textContent = shot ? 'Shoot' : ready ? target!.verb : 'Action';
+  const gauge = document.getElementById('timing')!;
+  gauge.hidden = aim < 0;
+  gauge.classList.toggle('boost', save.gear.includes(2));
+  if (aim >= 0) gauge.querySelector('b')!.style.left = aimValue(aim) * 100 + '%';
+  const objective = document.getElementById('objective-copy')!;
+  const compass = document.querySelector<HTMLElement>('.guidance')!;
+  compass.hidden = !target && !shot;
+  missionMarker.visible = !!target && !shot && !chaseTimer;
+  if (shot) {
+    document.getElementById('bearing')!.textContent = '';
+    document.getElementById('distance')!.textContent = flight ? '' : 'Shoot in the green';
+    compass.hidden = !!flight;
+  } else if (target && m) {
+    const dist = p.distanceTo(target.at);
+    const sneak = [8, 42].includes(m.id);
+    objective.textContent = chaseTimer
+      ? 'Avoid the red cap'
+      : competitionTimer
+        ? target.label
+        : ready
+          ? 'Tap ' + target.verb + ' · ' + target.label
+          : (sneak ? 'Crouch · ' : '') + target.label;
+    directionTimer -= dt;
+    if (directionTimer <= 0) {
+      route = guide(p, target.at);
+      directionTimer = 0.28;
     }
-    const deltaPosition = npc.destination.clone().sub(location);
-    deltaPosition.y = 0;
-    const distance = deltaPosition.length();
-    if (distance > 0.2 && (!npc.pause || chasePlayer)) {
-      deltaPosition.normalize();
-      const step = Math.min(distance, npc.speed * delta);
-      location.addScaledVector(deltaPosition, step);
-      npc.actor.rotation.y = Math.atan2(deltaPosition.x, deltaPosition.z);
-    }
-    npc.phase += delta * (npc.speed + 1);
-    npc.actor.position.y = Math.abs(Math.sin(npc.phase)) * 0.05;
-    if (chasePlayer && location.distanceTo(player.position) < 2.2) {
-      save.trouble = Math.max(0, save.trouble - delta * 0.12);
-      const troubleDisplay = document.querySelector('.stars');
-      if (troubleDisplay) troubleDisplay.textContent = '★'.repeat(Math.ceil(save.trouble)) + '☆'.repeat(5 - Math.ceil(save.trouble));
-    }
-    if (index === 0 && chasePlayer) npc.actor.traverse((part) => {
-      if (part instanceof THREE.Mesh) (part.material as THREE.MeshStandardMaterial).color.setHex(0x875357);
-    });
+    const dx = route.x - p.x,
+      dz = route.z - p.z;
+    const arrow = document.getElementById('bearing')!;
+    arrow.textContent = chaseTimer ? '' : '➤';
+    arrow.style.transform = 'rotate(' + (Math.atan2(dz, dx) + player.cameraYaw) + 'rad)';
+    document.getElementById('distance')!.textContent = chaseTimer
+      ? 'Tag · ' + chaseTimer.toFixed(1) + 's'
+      : (competitionTimer ? competitionTimer.toFixed(1) + 's · ' : '') + Math.ceil(dist) + ' m';
+    missionMarker.position.copy(target.at);
+    markerRing.position.y = 0.14;
+    markerArrow.position.y = 3.83 + Math.sin(performance.now() * 0.004) * 0.18;
+  } else objective.textContent = 'Explore or replay sports';
+  mapTimer -= dt;
+  if (mapTimer <= 0) {
+    drawMinimap();
+    mapTimer = 0.12;
   }
 }
-
-function campusFloorHeight(position: THREE.Vector3, currentHeight: number): number {
-  if (position.x >= 18.8 && position.x <= 22.2 && position.z >= -17.9 && position.z <= -9) {
-    return THREE.MathUtils.clamp((-position.z - 9) / 8.9, 0, 1) * 4.2;
+let pursuit = 0;
+function updateNpcs(dt: number) {
+  pursuit -= dt;
+  for (const [i, n] of npcs.entries()) {
+    const pos = n.actor.position;
+    if (i === 0 && activeMission?.id === 1) {
+      n.actor.visible = true;
+      pose(n.actor, 0, 0, false, performance.now() * 0.00052);
+      continue;
+    }
+    const chase = save.trouble >= 3 && (n.mood === 'prefect' || save.trouble >= 5);
+    n.pause = Math.max(0, n.pause - dt);
+    if (chase) {
+      if (pursuit <= 0 || pos.distanceTo(n.destination) < 0.5) n.destination.copy(guide(pos, player.position));
+    } else if (n.pause <= 0 && pos.distanceTo(n.destination) < 0.7) {
+      n.node = (n.node + 1) % npcWaypoints.length;
+      n.destination.copy(npcWaypoints[n.node]!);
+      n.pause = 0.4 + Math.random() * 1.3;
+    }
+    const dx = n.destination.x - pos.x,
+      dz = n.destination.z - pos.z,
+      dist = Math.hypot(dx, dz);
+    const moving = (chase || n.pause <= 0) && dist > 0.14;
+    if (moving) {
+      const step = Math.min(dist, dt * (chase ? 3.55 : n.speed));
+      pos.x += (dx * step) / dist;
+      pos.z += (dz * step) / dist;
+      n.actor.rotation.y = Math.atan2(dx, dz);
+      resolveCollision(pos, world.blockers, 0.37);
+      n.phase += step * 2.85;
+    }
+    n.actor.visible = pos.distanceToSquared(player.position) < (save.settings.graphics === 'Low' ? 900 : 2704);
+    if (n.actor.visible)
+      pose(
+        n.actor,
+        n.phase,
+        moving ? 0.72 : 0,
+        false,
+        i === 0 && activeMission?.id === 1 ? performance.now() / 1000 : 0,
+      );
+    if (chase && !chaseTimer && pos.distanceTo(player.position) < 1.45) {
+      save.trouble = Math.max(0, save.trouble - 1);
+      notify('Prefect warning · One star cleared');
+    }
   }
-  if (currentHeight > 2.6 && position.x >= 15 && position.x <= 24.5 && position.z >= -34 && position.z <= -18) return 4.2;
-  return 0;
+  if (pursuit <= 0) pursuit = 0.45;
 }
-
-function updatePlayer(delta: number): void {
-  if (!gameStarted || menuOpen || pauseOpen) return;
-  const forward = Number(keys.has('w') || keys.has('arrowup')) + Math.max(0, -joyAxis.y);
-  const backward = Number(keys.has('s') || keys.has('arrowdown')) + Math.max(0, joyAxis.y);
-  const left = Number(keys.has('a') || keys.has('arrowleft')) + Math.max(0, -joyAxis.x);
-  const right = Number(keys.has('d') || keys.has('arrowright')) + Math.max(0, joyAxis.x);
-  moveInput.set(right - left, forward - backward);
-  if (moveInput.lengthSq() > 1) moveInput.normalize();
-  const isSprinting = (sprintHeld || keys.has('shift')) && moveInput.lengthSq() > 0 && player.stamina > 1 && !player.crouching;
-  if (isSprinting) player.stamina = Math.max(0, player.stamina - delta * 20);
-  else player.stamina = Math.min(100, player.stamina + delta * (player.crouching ? 3 : 11));
-  const speed = player.crouching ? 2.15 : isSprinting ? 7.3 : 4.25;
-  walkDirection.set(moveInput.x, 0, -moveInput.y);
-  walkDirection.applyAxisAngle(new THREE.Vector3(0, 1, 0), player.cameraYaw);
-  const targetVelocity = walkDirection.multiplyScalar(speed);
-  const smoothing = Math.min(1, delta * (moveInput.lengthSq() ? 9 : 12));
-  horizontalVelocity.x = THREE.MathUtils.lerp(horizontalVelocity.x, targetVelocity.x, smoothing);
-  horizontalVelocity.z = THREE.MathUtils.lerp(horizontalVelocity.z, targetVelocity.z, smoothing);
-  player.speed = horizontalVelocity.length();
-  player.position.addScaledVector(horizontalVelocity, delta);
-  resolveCollision(player.position, world.blockers);
-
-  if (jumpQueued) doJump();
-  const floorHeight = campusFloorHeight(player.position, player.position.y);
-  if (!player.grounded) {
-    player.velocityY -= 18 * delta;
-    player.position.y += player.velocityY * delta;
-    if (player.position.y <= floorHeight) {
-      player.position.y = floorHeight;
-      player.velocityY = 0;
-      player.grounded = true;
-    }
-  } else {
-    player.position.y = floorHeight;
-    if (activeMission?.kind === 'chase' && chaseTimer > 0) {
-      chaseTimer += delta;
-      const nearestNpcDistance = Math.min(...npcs.map((npc) => npc.actor.position.distanceTo(player.position)));
-      if (chaseTimer > 7 && nearestNpcDistance > 8) completeMission(activeMission);
-      else if (chaseTimer > 20) chaseTimer = 0.001;
-    }
-    if (competitionTimer > 0) {
-      competitionTimer = Math.max(0, competitionTimer - delta);
-      if (competitionTimer === 0) notify('Competition time ran out. You can try that activity again!');
-    }
-    if (activeMission?.kind === 'reach' && missionTargetNear(activeMission, 3.8)) completeMission(activeMission);
-  }
-  playerGroup.position.copy(player.position);
-  if (moveInput.lengthSq() > 0.03) {
-    player.yaw = Math.atan2(walkDirection.x, walkDirection.z);
-    playerGroup.rotation.y = THREE.MathUtils.lerp(playerGroup.rotation.y, player.yaw, Math.min(1, delta * 10));
-  }
-  const gait = Math.sin(performance.now() * (isSprinting ? 0.017 : 0.011)) * Math.min(0.12, moveInput.length() * 0.12);
-  playerGroup.rotation.z = gait;
-
-  cameraTarget.set(player.position.x, player.position.y + (player.crouching ? 1.25 : 1.8), player.position.z);
-  const horizontalDistance = 6.7 * Math.cos(player.cameraPitch);
-  cameraPosition.set(
-    player.position.x + Math.sin(player.cameraYaw) * horizontalDistance,
-    player.position.y + 2.2 + 6.7 * Math.sin(player.cameraPitch),
-    player.position.z + Math.cos(player.cameraYaw) * horizontalDistance,
+function updateCamera(dt: number, snap = false) {
+  const p = player.position;
+  cameraTarget.set(p.x, p.y + (player.crouching ? 1.21 : 1.63), p.z);
+  const tilt = player.cameraPitch;
+  cameraDirection.set(
+    Math.sin(player.cameraYaw) * Math.cos(tilt),
+    Math.sin(tilt),
+    Math.cos(player.cameraYaw) * Math.cos(tilt),
   );
-  cameraDirection.copy(cameraPosition).sub(cameraTarget);
-  raycaster.set(cameraTarget, cameraDirection.clone().normalize());
-  const hits = raycaster.intersectObjects(world.scene.children, true).filter((hit) => hit.distance > 0.4);
-  const desiredDistance = Math.min(cameraDirection.length(), Math.max(2.4, (hits[0]?.distance ?? cameraDirection.length()) - 0.4));
-  cameraPosition.copy(cameraTarget).addScaledVector(cameraDirection.normalize(), desiredDistance);
-  camera.position.lerp(cameraPosition, Math.min(1, delta * 6));
+  const wanted = clearance(cameraTarget, cameraDirection, 6.55, world.blockers);
+  boom = snap ? wanted : Math.min(wanted, boom + dt * 6);
+  cameraPosition.copy(cameraTarget).addScaledVector(cameraDirection, boom);
+  camera.position.copy(cameraPosition);
   camera.lookAt(cameraTarget);
+  playerGroup.visible = boom > 1.23;
+  const fov = 58 + Math.max(0, player.speed - 4) * 1.6;
+  camera.fov = snap ? fov : THREE.MathUtils.damp(camera.fov, fov, 6, dt);
+  camera.updateProjectionMatrix();
 }
-
-function animate(timestamp?: number): void {
+function updatePlayer(dt: number) {
+  const held = (a: string, b: string) => Number(keys.has(a) || keys.has(b));
+  moveInput.set(
+    held('d', 'arrowright') - held('a', 'arrowleft') + joyAxis.x,
+    held('w', 'arrowup') - held('s', 'arrowdown') - joyAxis.y,
+  );
+  if (aim >= 0 || flight) moveInput.set(0, 0);
+  if (moveInput.lengthSq() > 1) moveInput.normalize();
+  if (player.stamina > 28) exhausted = false;
+  const sprint =
+    (sprintHeld || keys.has('shift')) && !player.crouching && !exhausted && moveInput.lengthSq() > 0.05;
+  player.stamina = THREE.MathUtils.clamp(
+    player.stamina + dt * (sprint ? (save.gear.includes(1) ? -10.5 : -15) : 14),
+    0,
+    100,
+  );
+  if (!player.stamina) exhausted = true;
+  walkDirection
+    .set(moveInput.x, 0, -moveInput.y)
+    .applyAxisAngle(up, player.cameraYaw)
+    .multiplyScalar(player.crouching ? 2.6 : sprint ? (save.gear.includes(0) ? 9.55 : 8.3) : 4.9);
+  horizontalVelocity.lerp(walkDirection, 1 - Math.exp(-dt * (moveInput.lengthSq() ? 14 : 22)));
+  const p = player.position;
+  p.addScaledVector(horizontalVelocity, dt);
+  resolveCollision(p, world.blockers, 0.43);
+  const ground = floorHeight(p);
+  if (p.y > ground + 0.3) player.grounded = false;
+  if (!player.grounded) {
+    player.velocityY -= dt * 19;
+    p.y += player.velocityY * dt;
+  }
+  if (p.y <= ground || player.grounded) {
+    p.y = ground;
+    player.velocityY = 0;
+    player.grounded = true;
+  }
+  player.speed = horizontalVelocity.length();
+  if (moveInput.lengthSq() > 0.01) player.yaw = Math.atan2(walkDirection.x, walkDirection.z);
+  const angle = player.yaw - playerGroup.rotation.y;
+  playerGroup.rotation.y += Math.atan2(Math.sin(angle), Math.cos(angle)) * (1 - Math.exp(-dt * 16));
+  playerGroup.position.copy(p);
+  wave = Math.max(0, wave - dt);
+  walkCycle += dt * player.speed * 2;
+  pose(playerGroup, walkCycle, Math.min(1, player.speed / 5), !player.grounded, wave);
+  updateActivity(dt);
+  updateCamera(dt);
+}
+function animate(timestamp?: number) {
   requestAnimationFrame(animate);
   timer.update(timestamp);
-  const delta = Math.min(timer.getDelta(), 0.05);
-  updatePlayer(delta);
-  updateNpcs(delta);
-  if (gameStarted && !menuOpen && !pauseOpen) updateHud(delta);
-  lastAutoSave += delta;
-  if (lastAutoSave > 18) {
-    lastAutoSave = 0;
-    if (gameStarted && !menuOpen && !pauseOpen) {
-      // Location and dynamic progress persist without turning transient camera state into a save format.
-      save.settings.graphics ||= 'High';
+  if (document.hidden) return;
+  const dt = Math.min(timer.getDelta(), 0.1);
+  if (menuOpen) {
+    pose(playerGroup, 0, 0, false, Math.sin(performance.now() * 0.0016) > 0.65 ? performance.now() * 0.00032 : 0);
+  } else if (!pauseOpen && !overlayModal) {
+    let left = dt;
+    while (left > 0) {
+      const step = Math.min(left, 1 / 45);
+      updatePlayer(step);
+      updateNpcs(step);
+      left -= step;
+    }
+    updateTokens(performance.now() / 1000);
+    updateHud(dt);
+    particles(dt);
+    lastAutoSave += dt;
+    if (lastAutoSave >= 12) {
+      lastAutoSave = 0;
       updateSave();
     }
   }
   renderer.render(world.scene, camera);
 }
-
-const initialMission = missions[0];
-if (initialMission && !save.completed.includes(initialMission.id)) activeMission = initialMission;
-if (save.completed.length > 0) activeMission = missions.find((mission) => !save.completed.includes(mission.id) && mission.requiredLevel <= currentLevel()) ?? null;
-if (navigator.vibrate) document.addEventListener('pointerdown', () => navigator.vibrate?.(8), { once: true, passive: true });
+pin(
+  missions.find(
+    (m) => m.id === save.pinned && !save.completed.includes(m.id) && m.requiredLevel <= currentLevel(),
+  ) ?? nextMission(),
+);
+player.position.y = floorHeight(player.position);
+resolveCollision(player.position, world.blockers, 0.43);
 populateMenu();
 applyControlSettings();
 viewportResize();
 animate();
-
-// Keep compiled output trees free of unbounded animation loops when the page is backgrounded.
 document.addEventListener('visibilitychange', () => {
-  if (document.hidden && gameStarted && !menuOpen) {
-    updateSave();
-    renderPause();
-  }
+  if (document.hidden) {
+    if (!menuOpen && !pauseOpen) {
+      closeModal();
+      renderPause();
+    }
+    void soundContext?.suspend();
+  } else void soundContext?.resume();
 });

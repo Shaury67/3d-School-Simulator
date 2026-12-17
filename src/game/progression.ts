@@ -39,11 +39,11 @@ const missionSeeds: Array<[string, string, MissionKind, string]> = [
   ['A little desk confetti', 'Set off a silly paper confetti popper in an empty classroom.', 'prank', 'Classroom'],
   ['Principal, briefly', 'Deliver a lost hall pass to the principal’s office.', 'interact', 'Principal Office'],
   ['Staff-room surprise', 'Leave a cheerful doodle on the staff noticeboard.', 'prank', 'Staff Room'],
-  ['Shortcut scout', 'Discover the tucked-away passage near the stairwell.', 'secret', 'Secret Passage'],
+  ['Shortcut scout', 'Discover the tucked-away passage by the west wing.', 'secret', 'Secret Passage'],
   ['Perfect attendance', 'Visit the classroom after the morning bell.', 'reach', 'Classroom'],
   ['Bookworm bonus', 'Collect the colorful bookmark hidden by the shelves.', 'collect', 'Library'],
   ['Warm-up lap', 'Run a loop around the football field.', 'competition', 'Football Ground'],
-  ['Not-so-secret switch', 'Find the switch behind the auditorium curtains.', 'secret', 'Secret Room'],
+  ['Not-so-secret switch', 'Find the switch inside the garden house.', 'secret', 'Secret Room'],
   ['Garden gnome caper', 'Give the garden gnome a tiny hat.', 'prank', 'Garden'],
   ['Bell tower view', 'Climb to the upper landing and enjoy the view.', 'reach', 'Staircase'],
   ['Lunch line legend', 'Bring a tray back to the cafeteria counter.', 'collect', 'Cafeteria'],
@@ -70,7 +70,7 @@ const missionSeeds: Array<[string, string, MissionKind, string]> = [
   ['The lost lunchbox', 'Return a lunchbox to its owner in the garden.', 'collect', 'Garden'],
   ['Parking-lot slalom', 'Weave between the painted cones.', 'competition', 'Parking Area'],
   ['Noticeboard makeover', 'Add a smiley sticker to the student noticeboard.', 'prank', 'East Corridor'],
-  ['Quiet hours', 'Explore the library loft without disturbing anyone.', 'secret', 'Library'],
+  ['Quiet hours', 'Explore the library stacks without disturbing anyone.', 'secret', 'Library'],
   ['Spirit day', 'Bring a school pennant to the assembly ground.', 'collect', 'Assembly Ground'],
   ['Friendly faculty', 'Share a joke with a teacher after class.', 'interact', 'Staff Room'],
   ['The last bell', 'Make it to the main entrance for dismissal.', 'reach', 'Main Entrance'],
@@ -82,8 +82,10 @@ export const missions: Mission[] = missionSeeds.map(([title, description, kind, 
   title,
   description,
   kind,
-  category: (['story', 'side', 'daily', 'rival', 'prank', 'competition', 'chase', 'secret', 'competition'] as const)[Math.min(8, Math.floor(index / 5))]!,
-  requiredLevel: [1, 5, 10, 20, 30, 40, 50, 75, 90][Math.min(8, Math.floor(index / 5))]!,
+  category: (
+    ['story', 'side', 'daily', 'rival', 'prank', 'competition', 'chase', 'secret', 'competition'] as const
+  )[Math.min(8, Math.floor(index / 5))]!,
+  requiredLevel: [1, 5, 10, 20, 30, 40, 50, 65, 80][Math.min(8, Math.floor(index / 5))]!,
   target,
   xp: 80 + index * 3,
   coins: 20 + (index % 4) * 10,
@@ -106,15 +108,21 @@ export function levelFromXp(totalXp: number): number {
 }
 
 export function rankForLevel(level: number): string {
-  return Object.entries(rankAtLevel)
-    .map(([required, rank]) => [Number(required), rank] as const)
-    .filter(([required]) => required <= level)
-    .at(-1)?.[1] ?? rankAtLevel[1]!;
+  return (
+    Object.entries(rankAtLevel)
+      .map(([required, rank]) => [Number(required), rank] as const)
+      .filter(([required]) => required <= level)
+      .at(-1)?.[1] ?? rankAtLevel[1]!
+  );
 }
 
 export type SaveData = {
   xp: number;
   coins: number;
+  gear: number[];
+  tokens: number[];
+  pinned: number;
+  upper: boolean;
   completed: number[];
   inventory: string[];
   trouble: number;
@@ -135,6 +143,10 @@ export type SaveData = {
 
 export const initialSave: SaveData = {
   xp: 0,
+  pinned: 1,
+  gear: [],
+  tokens: [],
+  upper: false,
   coins: 40,
   completed: [],
   inventory: [],
@@ -142,11 +154,28 @@ export const initialSave: SaveData = {
   playerName: 'Rookie',
   outfit: 0,
   location: { x: 0, z: 4 },
-  settings: { sensitivity: 1, graphics: 'High', music: 45, effects: 70, controlScale: 1, joystickOffsetX: 0, buttonsOffsetX: 0, controlsOffsetY: 0 },
+  settings: {
+    sensitivity: 1,
+    graphics: 'Medium',
+    music: 45,
+    effects: 70,
+    controlScale: 1,
+    joystickOffsetX: 0,
+    buttonsOffsetX: 0,
+    controlsOffsetY: 0,
+  },
 };
 
 function freshSave(): SaveData {
-  return { ...initialSave, completed: [], inventory: [], location: { ...initialSave.location }, settings: { ...initialSave.settings } };
+  return {
+    ...initialSave,
+    gear: [],
+    tokens: [],
+    completed: [],
+    inventory: [],
+    location: { ...initialSave.location },
+    settings: { ...initialSave.settings },
+  };
 }
 
 function boundedNumber(value: unknown, fallback: number, min: number, max: number): number {
@@ -160,28 +189,38 @@ export function loadSave(storage: Pick<Storage, 'getItem'> = localStorage): Save
     const parsed: unknown = JSON.parse(value);
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return freshSave();
     const data = parsed as Record<string, unknown>;
-    const location = data.location && typeof data.location === 'object'
-      ? data.location as Record<string, unknown>
-      : {};
-    const settings = data.settings && typeof data.settings === 'object'
-      ? data.settings as Record<string, unknown>
-      : {};
+    const location =
+      data.location && typeof data.location === 'object' ? (data.location as Record<string, unknown>) : {};
+    const settings =
+      data.settings && typeof data.settings === 'object' ? (data.settings as Record<string, unknown>) : {};
     const graphics = ['Low', 'Medium', 'High', 'Ultra'].includes(String(settings.graphics))
       ? String(settings.graphics)
       : initialSave.settings.graphics;
     return {
       ...freshSave(),
+      gear: gear.map((_, i) => i).filter((i) => Array.isArray(data.gear) && data.gear.includes(i)),
+      tokens: Array.isArray(data.tokens)
+        ? [...new Set(data.tokens.filter((v): v is number => Number.isInteger(v) && v >= 0 && v < 12))]
+        : [],
+      pinned: Math.floor(boundedNumber(data.pinned, 1, 1, missions.length)),
+      upper: data.upper === true,
       xp: boundedNumber(data.xp, 0, 0, Number.MAX_SAFE_INTEGER),
       coins: boundedNumber(data.coins, initialSave.coins, 0, Number.MAX_SAFE_INTEGER),
-      trouble: boundedNumber(data.trouble, 0, 0, 5),
+      trouble: Math.ceil(boundedNumber(data.trouble, 0, 0, 5)),
       playerName: typeof data.playerName === 'string' ? data.playerName.slice(0, 18) : initialSave.playerName,
-      outfit: boundedNumber(data.outfit, 0, 0, 4),
+      outfit: Math.floor(boundedNumber(data.outfit, 0, 0, 4)),
       location: {
         x: boundedNumber(location.x, initialSave.location.x, -58, 58),
         z: boundedNumber(location.z, initialSave.location.z, -57, 97),
       },
       completed: Array.isArray(data.completed)
-        ? [...new Set(data.completed.filter((id): id is number => Number.isInteger(id) && Number(id) >= 1 && Number(id) <= missions.length))]
+        ? [
+            ...new Set(
+              data.completed.filter(
+                (id): id is number => Number.isInteger(id) && Number(id) >= 1 && Number(id) <= missions.length,
+              ),
+            ),
+          ]
         : [],
       inventory: Array.isArray(data.inventory)
         ? data.inventory.filter((item): item is string => typeof item === 'string').slice(0, 24)
@@ -204,4 +243,18 @@ export function loadSave(storage: Pick<Storage, 'getItem'> = localStorage): Save
 
 export function saveGame(data: SaveData, storage: Pick<Storage, 'setItem'> = localStorage): void {
   storage.setItem('school-simulator-save', JSON.stringify(data));
+}
+
+// Stored separately from keepsakes so a full bag doesn't prevent a purchase.
+export const gear = [
+  { name: 'Track shoes', cost: 85, effect: 'Sprint 15% faster' },
+  { name: 'Relay badge', cost: 140, effect: 'Use 30% less sprint stamina' },
+  { name: 'Lucky wristband', cost: 180, effect: 'Wider scoring zone for sports' },
+] as const;
+export function buyGear(data: SaveData, index: number) {
+  const item = gear[index];
+  if (!item || data.gear.includes(index) || data.coins < item.cost) return false;
+  data.coins -= item.cost;
+  data.gear.push(index);
+  return true;
 }
