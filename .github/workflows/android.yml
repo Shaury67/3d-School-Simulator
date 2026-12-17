@@ -34,7 +34,7 @@ jobs:
     needs: verify
     runs-on: ubuntu-latest
     permissions:
-      contents: ${{ startsWith(github.ref, 'refs/tags/') && 'write' || 'read' }}
+      contents: read
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
@@ -87,8 +87,20 @@ jobs:
           name: school-simulator-apk-${{ github.ref_name }}
           path: release/*
           if-no-files-found: error
-      - name: Publish tagged APK release
-        if: startsWith(github.ref, 'refs/tags/')
+
+  publish:
+    name: Publish tagged APK
+    needs: android
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: school-simulator-apk-${{ github.ref_name }}
+          path: release
+      - name: Publish release assets
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" release/* --title "School Simulator 3D ${GITHUB_REF_NAME}" --notes "Android APK build for School Simulator 3D. Verify the SHA-256 file before installing."
