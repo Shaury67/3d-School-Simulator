@@ -13,9 +13,15 @@ Use Node.js 24 or newer. Open the Vite URL in a browser. The game has no runtime
 
 **Controls:** WASD/arrow keys move, mouse drag rotates the camera, `E` interacts, `Space` jumps, `Shift` sprints, and `Escape` pauses. Touch devices use the on-screen joystick, right-side camera swipe, and action buttons. The minimap, mission board, bag, emote, pause, character, and settings interfaces are interactive.
 
-## Playing the 1.2 update
+## Playing the 1.3 update
 
-Follow the gold arrow to the student by the entrance and press **High-5** and copy the handshake. Head to the blue lockers next. Tap the mission card to change your goal, or the minimap for a campus overview. Swipe the open space to turn the camera. The sprint and crouch buttons toggle on and off. On a keyboard, use `C` to crouch and `M` for the map.
+Tap **The Missing Bell** on the home screen or **Quests → 2F Story**. Six chapters follow the trail of the stolen festival bell. The outside stairs to the right of the entrance lead to a second floor with a theatre, costume loft, clock workshop, radio booth and trophy gallery. The compass guides you between floors.
+
+- Sneak outside Pike’s patrol cone. Toss a paper plane in the hall to distract him. If he spots you, your current clue is kept.
+- Each chapter has a pickup, a puzzle and a final action. For the photo, turn the camera towards the rabbit on the cinema screen. For the radio escape, run to the gallery before the countdown expires.
+- The opening plays once. Replay it in Settings. **Next** advances a shot and **Skip** returns to play. Chapters and rewards are saved before their cutscenes.
+
+For regular school missions, follow the gold arrow to the student by the entrance and press **High-5** and copy the handshake. Head to the blue lockers next. Tap the mission card to change your goal, or the minimap for a campus overview. Swipe the open space to turn the camera. The sprint and crouch buttons toggle on and off. On a keyboard, use `C` to crouch and `M` for the map.
 
 - Walk straight through the Computer Lab to find the North Wing. Open **Quests → Indoor** to track an activity. The Art Studio, Music Room and Class 8B have missions from level one.
 - Turn the symbol dials to match the row above. Linked dials also turn their right neighbour. In wiring puzzles, rotate the pieces to power all nine tiles from the upper left.
@@ -32,13 +38,13 @@ Follow the gold arrow to the student by the entrance and press **High-5** and co
 - A procedural, stylized 3D campus with classrooms, library, computer/science rooms, cafeteria, office, garden, courts, football field, and exploration landmarks.
 - Third-person movement, jump/gravity, sprint stamina, crouch, camera obstacle checks, mobile multi-touch controls, custom wall collision, and animated student characters.
 - Eleven autonomous students/prefects with waypoint movement and trouble-level pursuit behavior.
-- Sixty authored story, side, daily, rival, prank, competition, chase, and secret activities that unlock by rank; five trouble levels, collectible rewards, coins, XP, 100 reachable levels, rank names, achievements, and persistent local saves.
+- Sixty-six authored story, side, daily, rival, prank, competition, chase, and secret activities that unlock by rank; five trouble levels, collectible rewards, coins, XP, 100 reachable levels, rank names, achievements, and persistent local saves.
 - Character name/outfit customization, graphics settings, camera sensitivity, effect/music volume controls, a campus directory, and generated Web Audio effects.
 - No remote gameplay services or downloaded 3D models. Lilita One and Nunito Sans are bundled through Fontsource. See public/font-licenses.txt.
 
 ## Android
 
-The app ID is `com.shaury.schoolsimulator3d` and the Android activity is configured for landscape immersive play. Android 8.0+ is the intended baseline.
+The release app ID is `com.shaury.schoolsimulator3d` and the Android activity is configured for landscape immersive play. Android 8.0+ is the intended baseline. The Bell Club debug APK uses the suffix `.bellclub` so it can coexist with the older debug app on a phone. It starts with its own save.
 
 ```sh
 npm run android:sync

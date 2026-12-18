@@ -1,3 +1,4 @@
+import { episodes, rooms } from './bell';
 export type MissionKind = 'collect' | 'interact' | 'reach' | 'prank' | 'competition' | 'secret' | 'chase';
 export type MissionCategory = 'story' | 'side' | 'daily' | 'rival' | 'prank' | 'competition' | 'chase' | 'secret';
 export type Mission = {
@@ -115,6 +116,18 @@ for (const [index, [title, description, kind, target, requiredLevel]] of electiv
     coins: 35 + index * 5,
   });
 }
+for (const e of episodes)
+  missions.push({
+    id: e.id,
+    title: e.title,
+    description: e.brief,
+    target: rooms[e.station]!,
+    kind: e.id === 63 || e.id === 64 ? 'prank' : 'interact',
+    category: 'story',
+    requiredLevel: 1,
+    xp: 140 + (e.id - 61) * 15,
+    coins: 60 + (e.id - 61) * 5,
+  });
 export const campaign = [...missions].sort((a, b) => a.requiredLevel - b.requiredLevel || a.id - b.id);
 
 export function xpToNextLevel(level: number): number {
@@ -149,6 +162,7 @@ export type SaveData = {
   tokens: number[];
   pinned: number;
   stage: number;
+  introSeen: boolean;
   upper: boolean;
   completed: number[];
   inventory: string[];
@@ -172,6 +186,7 @@ export const initialSave: SaveData = {
   xp: 0,
   pinned: 1,
   stage: 0,
+  introSeen: false,
   gear: [],
   tokens: [],
   upper: false,
@@ -226,6 +241,7 @@ export function loadSave(storage: Pick<Storage, 'getItem'> = localStorage): Save
       tokens: Array.isArray(data.tokens) ? [...new Set(data.tokens.filter((v): v is number => Number.isInteger(v) && v >= 0 && v < 12))] : [],
       pinned: Math.floor(boundedNumber(data.pinned, 1, 1, missions.length)),
       stage: Math.floor(boundedNumber(data.stage, 0, 0, 2)),
+      introSeen: data.introSeen === true,
       upper: data.upper === true,
       xp: boundedNumber(data.xp, 0, 0, Number.MAX_SAFE_INTEGER),
       coins: boundedNumber(data.coins, initialSave.coins, 0, Number.MAX_SAFE_INTEGER),

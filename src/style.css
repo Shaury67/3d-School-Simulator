@@ -1737,3 +1737,160 @@ p {
     font-size: 12px;
   }
 }
+
+/* The Bell Club chapter shortcut stays clear of the character and settings. */
+.story-launch {
+  position: absolute;
+  right: var(--end);
+  bottom: var(--bottom);
+  display: grid;
+  grid-template-columns: auto 1fr;
+  align-items: center;
+  column-gap: 10px;
+  padding: 9px 15px 10px 9px;
+  text-align: left;
+  color: white;
+  border-radius: 19px;
+  border: 3px solid #151c36;
+  background: linear-gradient(125deg, #412263, #242043 78%);
+  box-shadow:
+    0 4px 0 #101329,
+    inset 0 2px #b087ef;
+}
+.story-launch span {
+  grid-row: 1/3;
+  font: 400 clamp(19px, 4.8vh, 27px) var(--display);
+  background: #ffce45;
+  border: 2px solid #141b35;
+  color: #3f214e;
+  padding: 7px;
+  border-radius: 11px;
+  transform: rotate(-6deg);
+}
+.story-launch strong {
+  font: 400 clamp(17px, 4.2vh, 24px) var(--display);
+}
+.story-launch small {
+  letter-spacing: 0.12em;
+  color: #ffe386;
+  font: 800 11px var(--ui);
+}
+#patrol {
+  position: absolute;
+  top: calc(var(--top) + clamp(47px, 10vh, 63px));
+  left: 50%;
+  transform: translateX(-50%);
+  pointer-events: none;
+  background: #211f3bf5;
+  color: #fff4bf;
+  font: 800 clamp(11px, 2.7vh, 15px) var(--ui);
+  border-radius: 10px;
+  overflow: hidden;
+  padding: 5px 13px 7px;
+  text-align: center;
+  white-space: nowrap;
+}
+#patrol i {
+  position: absolute;
+  inset: auto 0 0;
+  height: 5px;
+  background: #ff5862;
+  transform-origin: left;
+}
+#overlay.watching > :not(.movie) {
+  display: none !important;
+}
+.movie {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  color: white;
+  touch-action: manipulation;
+  background: radial-gradient(ellipse at center, transparent 48%, #12082854 100%);
+}
+.movie header,
+.movie footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 18px;
+  padding: 6px var(--end) 6px var(--edge);
+  background: #121327f7;
+}
+.movie header {
+  min-height: 12vh;
+}
+.movie header strong {
+  color: #ffda68;
+  font: 400 clamp(14px, 3.7vh, 24px) var(--display);
+  letter-spacing: 0.065em;
+}
+.movie footer {
+  min-height: 18vh;
+  justify-content: center;
+  padding-bottom: max(9px, env(safe-area-inset-bottom));
+}
+.movie p {
+  margin: 0;
+  text-align: left;
+  max-width: 68vw;
+  font: 800 clamp(14px, 3.85vh, 25px)/1.24 var(--ui);
+  text-wrap: pretty;
+}
+.movie button {
+  flex-shrink: 0;
+  min-height: 38px;
+  padding: 5px 16px;
+  border-radius: 12px;
+  border: 2px solid #867aa8;
+  color: #fff;
+  background: #363553;
+  font: 400 clamp(14px, 3.8vh, 20px) var(--display);
+}
+.movie button.next {
+  color: #201e40;
+  background: #ffd15c;
+  border-color: #ffeea3;
+}
+.movie i {
+  height: 4px;
+  background: var(--gold);
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  transform-origin: left;
+}
+@media (max-width: 715px) and (orientation: landscape) {
+  #patrol {
+    top: calc(var(--top) + 45px);
+    left: 55%;
+    font-size: 10px;
+    padding: 5px 8px 7px;
+  }
+  .story-launch {
+    padding: 5px 9px 6px;
+    column-gap: 5px;
+  }
+  .story-launch strong {
+    font-size: 15px;
+  }
+  .story-launch small {
+    font-size: 10px;
+  }
+}
+@media (orientation: portrait) {
+  .story-launch {
+    right: 50%;
+    transform: translateX(50%);
+    width: max-content;
+  }
+  .movie p {
+    font-size: 15px;
+  }
+  .movie header strong {
+    font-size: 16px;
+  }
+}

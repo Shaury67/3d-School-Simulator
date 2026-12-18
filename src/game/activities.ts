@@ -1,3 +1,4 @@
+import { episode, storySteps, upstairs, upstairsY } from './bell';
 import { Vector3 } from 'three';
 import { type Landmark, type Blocker } from './world';
 import type { Mission } from './progression';
@@ -46,6 +47,8 @@ export function effect(m: Mission): PrankFx {
 }
 
 export function itinerary(m: Mission, places: Landmark[]): Stop[] {
+  const story = episode(m.id);
+  if (story) return storySteps(story).map((step) => stop(step.x, step.z, step.label, step.verb, upstairsY));
   const base = places.find((p) => p.name === m.target)!;
   const verb =
     m.kind === 'chase'
@@ -123,23 +126,28 @@ const fromIndex = (i: number) => new Vector3((i % width) - 58, 0.15, Math.floor(
 
 export function campusGuide(blocks: Blocker[]) {
   const steps = [1, -1, width, -width];
-  const cells = new Uint8Array(size);
-  for (const b of blocks) {
-    if ((b.bottom ?? 0) > 2.4) continue;
-    const left = Math.max(-58, Math.ceil(b.x - b.width / 2 - 0.49)),
-      right = Math.min(58, Math.floor(b.x + b.width / 2 + 0.49));
-    const back = Math.max(-93, Math.ceil(b.z - b.depth / 2 - 0.49)),
-      front = Math.min(97, Math.floor(b.z + b.depth / 2 + 0.49));
-    for (let z = back; z <= front; z++) for (let x = left; x <= right; x++) cells[index(x, z)] = 1;
+  const ground = blocks.filter((b) => (b.bottom ?? 0) <= 2.4);
+  const upperWalls = blocks.filter((b) => (b.top ?? 6) > upstairsY + 0.1 && (b.bottom ?? 0) < upstairsY + 2.23);
+  function bake(walls: Blocker[]) {
+    const cells = new Uint8Array(size);
+    for (const b of walls) {
+      const left = Math.max(-58, Math.ceil(b.x - b.width / 2 - 0.49)),
+        right = Math.min(58, Math.floor(b.x + b.width / 2 + 0.49));
+      const back = Math.max(-93, Math.ceil(b.z - b.depth / 2 - 0.49)),
+        front = Math.min(97, Math.floor(b.z + b.depth / 2 + 0.49));
+      for (let z = back; z <= front; z++) for (let x = left; x <= right; x++) cells[index(x, z)] = 1;
+    }
+    return cells;
   }
+  const groundCells = bake(ground),
+    upperCells = bake(upperWalls);
   const queue = new Int32Array(size),
     parent = new Int32Array(size);
 
-  function visible(a: Vector3, b: Vector3) {
+  function visible(a: Vector3, b: Vector3, walls: Blocker[]) {
     const dx = b.x - a.x || 1e-8,
       dz = b.z - a.z || 1e-8;
-    for (const wall of blocks) {
-      if ((wall.bottom ?? 0) > 2.4) continue;
+    for (const wall of walls) {
       const tx = (wall.x - a.x) / dx,
         tz = (wall.z - a.z) / dz;
       const rx = (wall.width / 2 + 0.435) / Math.abs(dx),
@@ -151,18 +159,19 @@ export function campusGuide(blocks: Blocker[]) {
 
   return function guide(a: Vector3, b: Vector3) {
     const onStairs = Math.abs(a.x - 20.65) < 1.85 && a.z <= -8.5 && a.z >= -18.55;
-    const upper = a.y > 3 && a.x >= 15 && a.x <= 25 && a.z <= -18.48 && a.z >= -34;
-    if (b.y > 3) {
-      if (onStairs) return new Vector3(20.65, 4.34, -19.3);
-      if (!upper) {
-        if (Math.abs(a.x - 20.65) < 1.1 && a.z > -8.5 && a.z < -6.2) return new Vector3(20.65, 4.34, -19.3);
-        b = new Vector3(20.65, 0.15, -7.5);
-      }
-    } else if (onStairs || upper) {
-      if (!onStairs && a.z < -18.55 && Math.abs(a.x - 20.65) > 1.05) return new Vector3(20.65, 4.34, -19.4);
-      return new Vector3(20.65, 0.15, -7);
+    const upper = upstairs(a.x, a.y, a.z);
+    const goingUp = upstairs(b.x, b.y, b.z);
+    if (onStairs) return goingUp ? new Vector3(20.65, upstairsY, -20.2) : new Vector3(20.65, 0.15, -7);
+    if (goingUp && !upper) {
+      if (Math.abs(a.x - 20.65) < 1.15 && a.z > -8.5 && a.z < -6.2) return new Vector3(20.65, upstairsY, -20.2);
+      b = new Vector3(20.65, 0.15, -7.5);
+    } else if (!goingUp && upper) {
+      if (Math.abs(a.x - 20.65) < 1.05 && a.z > -21.2) return new Vector3(20.65, 0.15, -7);
+      b = new Vector3(20.65, upstairsY, -20);
     }
-    if (visible(a, b)) return b;
+    const walls = upper ? upperWalls : ground;
+    const cells = upper ? upperCells : groundCells;
+    if (visible(a, b, walls)) return b;
     const start = index(a.x, a.z),
       end = index(b.x, b.z);
     parent.fill(-1);
@@ -196,7 +205,8 @@ export function campusGuide(blocks: Blocker[]) {
     }
     while (closest !== start) {
       const p = fromIndex(closest);
-      if (visible(a, p) || parent[closest] === start) return p;
+      if (upper) p.y = upstairsY;
+      if (visible(a, p, walls) || parent[closest] === start) return p;
       closest = parent[closest]!;
     }
     return b;

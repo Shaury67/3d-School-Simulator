@@ -1,3 +1,16 @@
+import {
+  endings,
+  facingScreen,
+  episodes,
+  episode,
+  rooms,
+  upstairs,
+  unlocked,
+  newPatrol,
+  patrolTick,
+  roomX,
+} from './game/bell';
+import { direct, opening, setupShot, revealShots, schoolMoment } from './game/cinema';
 import * as THREE from 'three';
 import { App } from '@capacitor/app';
 import {
@@ -48,10 +61,15 @@ type PaperPlane = {
   life: number;
 };
 
-type MissionFilter = 'all' | 'indoor' | 'mischief' | 'sports' | 'secret';
+type MissionFilter = 'bell' | 'all' | 'indoor' | 'mischief' | 'sports' | 'secret';
 let endPuzzle: (() => void) | undefined;
 let swipe: { x: number; y: number; id: number } | null = null;
 let stepDistance = 0;
+let movie: ReturnType<typeof direct> | undefined;
+let guard = newPatrol(),
+  planeLure = 0,
+  broadcast = 0;
+const onSecond = () => upstairs(player.position.x, player.position.y, player.position.z);
 
 const gameRoot = document.querySelector<HTMLDivElement>('#game')!;
 const overlay = document.querySelector<HTMLDivElement>('#overlay')!;
@@ -232,6 +250,11 @@ function createPaperPlaneMesh(): THREE.Group {
 function throwPaperPlane() {
   if (planeCooldown > 0 || aim >= 0 || flight > 0) return;
   planeCooldown = 0.45;
+  if (onSecond() && episode(activeMission?.id) && planeLure <= 0 && player.position.z > -24) {
+    guard.distracted = 3.4;
+    planeLure = 9;
+    notify('Pike is watching the plane. Go!');
+  }
   wave = 0.45;
   const mesh = createPaperPlaneMesh();
   const forwardX = Math.sin(player.yaw);
@@ -249,6 +272,10 @@ function throwPaperPlane() {
     life: 2.2,
   });
   sound(820, 0.24, 'triangle', 180);
+  if (activeMission?.id === 63 && stage === 2 && near()) {
+    guard.distracted = 3.4;
+    finishStory(activeMission);
+  }
 }
 
 function addChaosCombo(reason: string, baseCoins: number) {
@@ -588,7 +615,7 @@ function renderMenu() {
   overlay.innerHTML = `
  <div class="title-screen">
    <div class="title-lockup">
-    <div class="title-badge">★ MISCHIEF EDITION ★</div>
+    <div class="title-badge">★ THE BELL CLUB ★</div>
     <h1 aria-label="School Simulator 3D"><b>SCHOOL</b><span>SIMULATOR</span><em>3D</em></h1>
     <button class="start" data-action="play"><i></i>${gameStarted || save.completed.length ? 'PLAY ON!' : 'PLAY!'}</button>
     <div class="menu-tools">
@@ -596,6 +623,7 @@ function renderMenu() {
      <button class="cartoon-btn btn-pink" data-action="achievements">🏆 AWARDS</button>
     </div>
    </div>
+   <button data-action="bell" class="story-launch"><span>2F</span><strong>${save.completed.includes(66) ? 'REPLAY FINALE' : 'THE MISSING BELL'}</strong><small>${save.completed.includes(66) ? 'CASE CLOSED' : 'STORY  ·  ' + (save.completed.filter((id) => !!episode(id)).length + 1) + ' / 6'}  ▸</small></button>
    <div class="corners"><button class="cartoon-round btn-cream" data-action="settings" aria-label="Settings">⚙</button><button class="cartoon-round btn-sky" data-action="credits" aria-label="Credits">i</button></div>
  </div><div id="modal"></div><div id="toast" role="status"></div>`;
   menuOpen = true;
@@ -620,7 +648,8 @@ function renderHud(): void {
     <div class="trouble-panel"><span class="stars"></span><div id="suspicion-meter" hidden><span>👀</span><div class="sus-track"><i id="sus-bar"></i></div></div><div id="combo-badge" hidden></div></div>
     <button class="minimap" data-action="map" aria-label="Map"><canvas id="minimap" width="176" height="176"></canvas><span>N</span></button>
     <div class="guidance"><b id="bearing">➤</b><span id="distance"></span></div>
-    <div id="flick-line" hidden></div>
+    <div id="patrol" hidden><span></span><i></i></div>
+    <div id="flick-line"  hidden></div>
     <div class="status-bottom"><div class="stamina-block"><span>⚡</span><div class="stamina-track"><i id="stamina-bar"></i></div></div><span id="clock-label"></span></div>
     <div class="controls">
       <div class="joystick" id="joystick"><div class="joy-base"></div><div class="joy-knob" id="joy-knob"></div></div>
@@ -715,6 +744,7 @@ function openSettings(): void {
     <label class="setting-row"><span>JOYSTICK X</span><input id="joystick-offset" type="range" min="-40" max="40" step="2" value="${save.settings.joystickOffsetX}" /><b>${save.settings.joystickOffsetX}px</b></label>
     <label class="setting-row"><span>BUTTONS X</span><input id="buttons-offset" type="range" min="-40" max="40" step="2" value="${save.settings.buttonsOffsetX}" /><b>${save.settings.buttonsOffsetX}px</b></label>
     <label class="setting-row"><span>CONTROLS Y</span><input id="controls-height" type="range" min="-30" max="30" step="2" value="${save.settings.controlsOffsetY}" /><b>${save.settings.controlsOffsetY}px</b></label>
+    <button class="cartoon-btn btn-purple full-button" data-action="intro">▶ REPLAY OPENING</button>
     <p class="modal-note">Controls: WASD/Arrows to move · Space to jump · E for Action · C to sneak/hide · F to toss paper planes · R to skateboard!</p>`,
   );
 }
@@ -722,6 +752,7 @@ function openSettings(): void {
 function missionMatchesFilter(m: Mission, filter: MissionFilter): boolean {
   if (filter === 'indoor')
     return world.landmarks.some((l) => l.name === m.target && l.kind === 'building') || m.target === 'Secret Room';
+  if (filter === 'bell') return !!episode(m.id);
   if (filter === 'mischief') return m.kind === 'prank' || m.kind === 'chase';
   if (filter === 'sports') return m.kind === 'competition';
   if (filter === 'secret') return m.kind === 'secret' || m.kind === 'reach';
@@ -730,9 +761,9 @@ function missionMatchesFilter(m: Mission, filter: MissionFilter): boolean {
 
 function openMissions(): void {
   const open = campaign.filter((mission) => !save.completed.includes(mission.id));
-  const unlocked = open.filter((mission) => mission.requiredLevel <= currentLevel());
-  const filtered = unlocked.filter((m) => missionMatchesFilter(m, missionFilter));
-  const locked = open.filter((mission) => mission.requiredLevel > currentLevel());
+  const available = open.filter(canStart);
+  const filtered = available.filter((m) => missionMatchesFilter(m, missionFilter));
+  const locked = open.filter((m) => !canStart(m) && missionMatchesFilter(m, missionFilter));
   const active = activeMission;
   const tab = (key: MissionFilter, label: string) =>
     `<button class="filter-tab ${missionFilter === key ? 'active' : ''}" data-filter="${key}">${label}</button>`;
@@ -741,9 +772,10 @@ function openMissions(): void {
     `
     <p class="modal-note"><b>${save.completed.length} / ${missions.length}</b> done · <b>${save.xp} XP</b> · Tap any quest to track it!</p>
     ${active ? `<div class="mission-current"><span>${active.kind === 'prank' ? '😈 ACTIVE MISCHIEF' : '⭐ ACTIVE QUEST'}</span><strong>${esc(active.title)}</strong><p>${esc(active.description)}</p><button class="cartoon-btn btn-gold full-button" data-action="track-mission">KEEP TRACKING</button></div>` : ''}
-    <div class="filter-tabs">${tab('all', 'ALL')}${tab('indoor', 'INDOOR')}${tab('mischief', '😈 MISCHIEF')}${tab('sports', '🏀 SPORTS')}${tab('secret', '🗝 SECRETS')}</div>
+    <div class="filter-tabs">${tab('all', 'ALL')}${tab('bell', '2F STORY')}${tab('indoor', 'INDOOR')}${tab('mischief', '😈 MISCHIEF')}${tab('sports', '🏀 SPORTS')}${tab('secret', '🗝 SECRETS')}</div>
     <div class="mission-list">${filtered.map((mission) => `<button class="mission-row ${mission.kind === 'prank' ? 'is-prank' : ''}" data-mission="${mission.id}"><span class="mission-number">${mission.kind === 'prank' ? '😈' : String(mission.id).padStart(2, '0')}</span><span><b>${esc(mission.title)}</b><small>${mission.kind.toUpperCase()} · ${esc(mission.target)} · +${mission.xp} XP · ★${mission.coins}</small></span><i>›</i></button>`).join('') || '<p class="modal-note">No open quests in this tab right now—try another tab or level up!</p>'}</div>
-    ${locked.length ? `<p class="modal-note">Next unlock: <b>${esc(locked[0]!.title)}</b> at Level ${locked[0]!.requiredLevel} (${locked.length} more locked).</p>` : ''}`,
+    ${missionFilter === 'bell' ? '<p class="modal-note">Finish the chapters in order. Use the stairs to the right of the main entrance. Follow each clue, then check the mission card for your next move.</p>' : ''}
+    ${locked.length && !episode(locked[0]?.id) ? `<p class="modal-note">Next unlock: <b>${esc(locked[0]!.title)}</b> at Level ${locked[0]!.requiredLevel} (${locked.length} more locked).</p>` : ''}`,
   );
 }
 
@@ -788,7 +820,7 @@ function openMap(): void {
     .join('');
   makeModal(
     'Campus Map',
-    `<p class="modal-note">Walk through the Computer Lab to reach the North Wing. From left to right · Art, Music, 8B, Robotics and Planetarium.</p><div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`,
+    `<p class="modal-note"><b>2F · East stairs</b> lead to the Film Theatre, Costume Loft, Clock Workshop, Radio Booth and Trophy Gallery.<br>Walk through the Computer Lab to reach the North Wing. From left to right · Art, Music, 8B, Robotics and Planetarium.</p><div class="big-map"><canvas id="large-map" width="320" height="320"></canvas></div><div class="map-list">${list}</div>`,
   );
   drawLargeMap();
 }
@@ -802,20 +834,26 @@ function openCredits(): void {
 
 function pin(m: Mission | null, resume = false) {
   activeMission = m;
+  guard = newPatrol();
+  planeLure = 0;
   stages = m ? itinerary(m, world.landmarks) : [];
   stage = resume && m && m.id === save.pinned && !isRace(m.id) && save.stage < stages.length ? save.stage : 0;
+  broadcast = m?.id === 64 && stage === 2 ? 18 : 0;
   practice = false;
   aim = -1;
   flight = competitionTimer = chaseTimer = directionTimer = 0;
   ball.visible = false;
 }
 
+function canStart(m: Mission) {
+  return m.requiredLevel <= currentLevel() && unlocked(m.id, save.completed);
+}
 function nextMission() {
-  return campaign.find((m) => !save.completed.includes(m.id) && m.requiredLevel <= currentLevel()) ?? null;
+  return campaign.find((m) => !save.completed.includes(m.id) && canStart(m)) ?? null;
 }
 
 function setMission(m: Mission) {
-  if (save.completed.includes(m.id) || m.requiredLevel > currentLevel()) return;
+  if (save.completed.includes(m.id) || !canStart(m)) return;
   if (activeMission !== m) pin(m);
   closeModal();
   renderHud();
@@ -823,7 +861,7 @@ function setMission(m: Mission) {
 }
 
 function completeMission(m: Mission, fx: PrankFx = 'confetti') {
-  if (m !== activeMission || save.completed.includes(m.id) || m.requiredLevel > currentLevel()) return;
+  if (m !== activeMission || save.completed.includes(m.id) || !canStart(m)) return;
   const before = currentLevel();
   save.completed.push(m.id);
   world.showReward(m.id);
@@ -837,7 +875,9 @@ function completeMission(m: Mission, fx: PrankFx = 'confetti') {
   if (m.kind === 'chase') save.trouble = 0;
   player.stamina = Math.min(100, player.stamina + 35);
   suspicion = 0;
-  pin(nextMission());
+  const story = episode(m.id);
+  const nextChapter = story && episode(m.id + 1) ? missions[m.id] : null;
+  pin(nextChapter ?? nextMission());
   updateSave();
   celebrate(fx, player.position);
   screenShake = m.kind === 'prank' ? 0.28 : 0.14;
@@ -880,6 +920,11 @@ function completeMission(m: Mission, fx: PrankFx = 'confetti') {
       ' XP · ★' +
       (m.coins + prankBonus),
   );
+  const shots = story ? revealShots(story) : schoolMoment(m.id);
+  if (shots.length)
+    playScene(shots, () => {
+      notify('★ ' + m.title + '  ·  +' + m.xp + ' XP  ·  +' + (m.coins + prankBonus) + ' coins');
+    });
 }
 
 function near() {
@@ -901,6 +946,15 @@ function startInteractiveTask(m: Mission, replay = false) {
       celebrate(effect(m));
       playJingle();
       notify('Practice complete!');
+      return;
+    }
+    if (episode(m.id)) {
+      stage = 2;
+      directionTimer = 0;
+      broadcast = m.id === 64 ? 18 : 0;
+      updateSave();
+      sound(740, 0.22, 'triangle', 1270);
+      notify(endings[m.id]!.hint);
       return;
     }
     if (m.kind === 'prank') addChaosCombo('MISCHIEF!', 6);
@@ -935,6 +989,10 @@ function releaseShot(dx: number, up: number) {
   sound(260, 0.18, 'triangle', 75);
 }
 
+function finishStory(m: Mission) {
+  if (m.kind === 'prank') addChaosCombo('BELL CLUB!', 6);
+  completeMission(m, effect(m));
+}
 function doAction() {
   const m = activeMission;
   if (flight || chaseTimer || competitionTimer) return;
@@ -945,6 +1003,25 @@ function doAction() {
     return;
   }
   if (m && near()) {
+    const story = episode(m.id);
+    if (story) {
+      if (stage === 0) {
+        stage = 1;
+        directionTimer = 0;
+        updateSave();
+        playScene(setupShot(story), () => notify('Got ' + story.item + ' · Head to ' + rooms[story.station]));
+      } else if (stage === 1) startInteractiveTask(m);
+      else if ((m.id === 61 || m.id === 66) && (!player.crouching || !player.grounded))
+        notify(endings[m.id]!.hint);
+      else if (m.id === 63) throwPaperPlane();
+      else if (m.id === 62 && !facingScreen(player.cameraYaw))
+        notify('Turn the camera toward the rabbit silhouette.');
+      else {
+        if (m.id === 62) sound(1200, 0.075, 'triangle', 175);
+        finishStory(m);
+      }
+      return;
+    }
     if (m.kind === 'reach') {
       notify([8, 42].includes(m.id) ? 'Sneak inside the ring while crouching!' : 'Step into the ring!');
       return;
@@ -1069,6 +1146,16 @@ function updateActivity(dt: number) {
     return;
   }
   if (!m) return;
+  if (m.id === 64 && stage === 2) {
+    broadcast = Math.max(0, broadcast - dt);
+    if (!broadcast) {
+      stage = 1;
+      directionTimer = 0;
+      updateSave();
+      sound(330, 0.31, 'triangle', 110);
+      notify('Broadcast missed! Reconnect the radio and try again.');
+    }
+  }
   if (chaseTimer) {
     chaseTimer = Math.max(0, chaseTimer - dt);
     grace -= dt;
@@ -1201,6 +1288,19 @@ function drawMinimap(id = 'minimap', size = 176) {
     ctx.fillRect(i * 9.5 - 1.8, -30, 3.6, 11);
   }
   dot(0, -82, 3.3, '#258bd6');
+  if (onSecond() && !big) {
+    ctx.fillStyle = '#25315b';
+    ctx.fillRect(-25, -34.4, 50, 16.1);
+    ctx.fillStyle = '#ffdf96';
+    ctx.fillRect(-24, -22.5, 48, 4.1);
+    for (let i = 0; i < rooms.length; i++) {
+      ctx.fillStyle = ['#ec6d83', '#c782fc', '#47b5e8', '#62dbbc', '#f7bc42'][i]!;
+      ctx.fillRect(roomX(i) - 4, -33.5, 8, 11);
+    }
+    ctx.fillStyle = '#ffe6af';
+    ctx.fillRect(19, -18.6, 3.4, 10.2);
+    dot(guard.x, -20.7, 1.83, '#cf1453');
+  }
   if (big) {
     ctx.fillStyle = '#12294d';
     ctx.font = 'bold 7px sans-serif';
@@ -1211,13 +1311,14 @@ function drawMinimap(id = 'minimap', size = 176) {
   ctx.fillStyle = '#db7350';
   for (const x of [-41, 27]) for (const z of [-28, -4, 13]) ctx.fillRect(x, z, 14, z === -28 ? 13 : 9);
   for (const pad of world.bouncePads) dot(pad.position.x, pad.position.z, 1.4, '#ff4d79');
-  for (const npc of npcs)
-    dot(
-      npc.actor.position.x,
-      npc.actor.position.z,
-      npc === npcs[0] ? 1.8 : 1.25,
-      npc === npcs[0] ? '#e62242' : '#fff',
-    );
+  if (!onSecond() || big)
+    for (const npc of npcs)
+      dot(
+        npc.actor.position.x,
+        npc.actor.position.z,
+        npc === npcs[0] ? 1.8 : 1.25,
+        npc === npcs[0] ? '#e62242' : '#fff',
+      );
   const target = stages[stage]?.at;
   if (target && !chaseTimer) {
     ctx.strokeStyle = '#8c551a';
@@ -1252,6 +1353,7 @@ function drawLargeMap() {
 }
 
 function previewCampus() {
+  world.upper.interior.visible = false;
   camera.fov = 49;
   camera.updateProjectionMatrix();
   camera.position.set(1, 1.37, 9.6);
@@ -1273,8 +1375,44 @@ function populateMenu() {
 }
 
 function handleAction(action: string): void {
+  if (action === 'intro') {
+    const wasMenu = menuOpen;
+    closeModal();
+    if (wasMenu) {
+      menuOpen = false;
+      renderHud();
+    } else if (pauseOpen) enterGame();
+    playScene(opening, () => {
+      if (wasMenu) populateMenu();
+      else renderPause();
+    });
+    return;
+  }
+  if (action === 'bell') {
+    const pending = episodes.find((e) => !save.completed.includes(e.id));
+    if (!pending) {
+      enterGame();
+      playScene(revealShots(episodes[5]!), populateMenu);
+      return;
+    }
+    if (activeMission?.id !== pending.id) pin(missions[pending.id - 1]!);
+    missionFilter = 'bell';
+    enterGame();
+    const first = !save.introSeen;
+    save.introSeen = true;
+    updateSave();
+    if (first)
+      playScene(opening, () => notify(onSecond() ? pending.title : 'Follow the gold arrow to the east stairs.'));
+    else notify('2F · ' + pending.title + ' · ' + stages[stage]!.label);
+    return;
+  }
   if (action === 'play' || action === 'resume') {
     enterGame();
+    if (action === 'play' && !save.introSeen) {
+      save.introSeen = true;
+      updateSave();
+      playScene(opening, () => notify('Tap Quests → 2F Story to investigate the missing bell.'));
+    }
     return;
   }
   if (action === 'pause') {
@@ -1370,6 +1508,7 @@ function handleAction(action: string): void {
 }
 
 overlay.addEventListener('click', (event) => {
+  if (movie) return;
   const target = event.target as HTMLElement;
   const actionElement = target.closest<HTMLElement>('[data-action]');
   // Bug fix: prevent Android WebView double-firing control buttons on touch + synthetic click.
@@ -1459,7 +1598,7 @@ overlay.addEventListener('input', (event) => {
 
 overlay.addEventListener('pointerdown', (event) => {
   const target = event.target as HTMLElement;
-  if (menuOpen || pauseOpen || overlayModal) return;
+  if (menuOpen || pauseOpen || overlayModal || movie) return;
   const control = target.closest<HTMLElement>('.control-button');
   if (control && event.pointerType === 'touch') {
     event.preventDefault();
@@ -1559,6 +1698,10 @@ function stopInput() {
 }
 
 function back() {
+  if (movie) {
+    movie.finish();
+    return;
+  }
   if (overlayModal) closeModal();
   else if (aim >= 0 && !pauseOpen && !menuOpen) {
     aim = -1;
@@ -1570,11 +1713,17 @@ function back() {
 window.addEventListener('keydown', (e) => {
   if (e.repeat || e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement) return;
   const key = e.key.toLowerCase();
+  if (movie) {
+    e.preventDefault();
+    if (key === 'escape' || key === 'p') movie.finish();
+    else if (key === ' ' || key === 'enter') movie.advance();
+    return;
+  }
   if (key === 'escape' || key === 'p') {
     back();
     return;
   }
-  if (menuOpen || pauseOpen || overlayModal) return;
+  if (menuOpen || pauseOpen || overlayModal || movie) return;
   if (aim >= 0 && ['arrowup', 'arrowleft', 'arrowright'].includes(key)) {
     e.preventDefault();
     releaseShot((key === 'arrowup' ? 0 : key === 'arrowleft' ? -0.13 : 0.13) * innerHeight, innerHeight * 0.25);
@@ -1637,7 +1786,7 @@ const viewportResize = () => {
       if (part instanceof THREE.Mesh && !part.material.transparent) part.castShadow = quality >= 2;
     });
   renderer.shadowMap.needsUpdate = true;
-  if (menuOpen) previewCampus();
+  if (menuOpen && !movie) previewCampus();
 };
 window.addEventListener('resize', viewportResize);
 document.addEventListener('contextmenu', (event) => event.preventDefault());
@@ -1831,6 +1980,22 @@ function updateHud(dt: number) {
           : ready
             ? 'Tap ' + target.verb + ' · ' + target.label
             : (sneak ? 'Sneak · ' : '') + target.label;
+      const story = episode(m.id);
+      if (story) {
+        const room = rooms[stage === 0 ? story.source : stage === 1 ? story.station : story.hide];
+        let hint = !onSecond() ? 'East stairs ↑ 2F' : ready ? target.verb + ' · ' + target.label : room;
+        if (stage === 2 && onSecond()) {
+          hint = ready ? endings[story.id]!.hint : story.id === 63 ? 'Hall · Toss a plane' : room;
+          if (ready && (story.id === 61 || story.id === 66) && player.crouching) hint = 'Tap ' + target.verb;
+          if (ready && story.id === 62)
+            hint = facingScreen(player.cameraYaw) ? 'Tap Photo' : 'Face the rabbit on screen';
+          if (story.id === 64)
+            hint = Math.ceil(broadcast) + 's · ' + (ready ? 'Tap Escape' : 'Run to Trophy Gallery');
+        }
+        objective.textContent = stage + 1 + '/3 · ' + hint;
+      } else if (!onSecond() && target.at.y > 3 && !ready)
+        objective.textContent = 'East stairs ↑ 2F · ' + target.label;
+      else if (onSecond() && target.at.y < 3 && !ready) objective.textContent = 'East stairs ↓ · ' + target.label;
       if (directionTimer !== 0) directionTimer -= dt;
       if (
         directionTimer <= 0 &&
@@ -1898,11 +2063,17 @@ function updateNpcs(dt: number, elapsed: number) {
     }
 
     const chase =
-      i < outdoorCount && !player.hiddenIn && save.trouble >= 3 && (n.mood === 'prefect' || save.trouble >= 5);
+      !episode(activeMission?.id) &&
+      i < outdoorCount &&
+      !player.hiddenIn &&
+      save.trouble >= 3 &&
+      (n.mood === 'prefect' || save.trouble >= 5);
 
     // Prefect 3D Vision Cone & Suspicion detection!
     if (n.mood === 'prefect') {
-      const showCone = save.trouble >= 1 || activeMission?.kind === 'prank' || activeMission?.kind === 'reach';
+      const showCone =
+        !episode(activeMission?.id) &&
+        (save.trouble >= 1 || activeMission?.kind === 'prank' || activeMission?.kind === 'reach');
       visionCone.visible = showCone;
       if (!showCone) suspicion = 0;
       if (showCone) {
@@ -2014,7 +2185,7 @@ function updateCamera(dt: number, snap = false) {
     cameraTarget.y += shotEnd.x < 0 ? 0.24 : 0.1;
   }
   camera.lookAt(cameraTarget);
-  playerGroup.visible = boom > 1.23;
+  playerGroup.visible = boom > 2.38;
   const fov = 58 + Math.max(0, player.speed - 4) * 1.55;
   camera.fov = snap ? fov : THREE.MathUtils.damp(camera.fov, fov, 6, dt);
   camera.updateProjectionMatrix();
@@ -2101,21 +2272,103 @@ function updatePlayer(dt: number, elapsed: number) {
   updateCamera(dt);
 }
 
+function playScene(shots: Parameters<typeof direct>[0], after?: () => void) {
+  if (movie || !shots.length) return;
+  stopInput();
+  missionMarker.visible = false;
+  ball.visible = false;
+  sparkle.visible = false;
+  npcContainer.visible = false;
+  movie = direct(shots, world, camera, overlay, playerGroup, sound, () => {
+    movie = undefined;
+    redraw = true;
+    npcContainer.visible = true;
+    ball.visible = flight > 0;
+    sparkle.visible = burst > 0;
+    stopInput();
+    updateCamera(0, true);
+    directionTimer = 0;
+    updateDuty(0, performance.now() / 1000);
+    updateHud(0);
+    after?.();
+  });
+}
+
+function updateDuty(dt: number, elapsed: number) {
+  const u = world.upper,
+    p = player.position;
+  const inWing = onSecond();
+  u.interior.visible = inWing || (p.x > 13 && p.x < 27 && p.z < -4 && p.z >= -18.5);
+  const story = episode(activeMission?.id);
+  const status = document.getElementById('patrol');
+  if (status) status.hidden = !story || !inWing;
+  if (!u.interior.visible) return;
+  planeLure = Math.max(0, planeLure - dt);
+  const caught = patrolTick(guard, dt, p.x, p.z, player.crouching, player.speed > 6, (story?.id ?? 61) - 61);
+  u.pike.position.set(guard.x, 0.06, -20.7);
+  u.pike.rotation.y = guard.distracted ? Math.PI : (guard.direction * Math.PI) / 2;
+  pose(u.pike, elapsed * 7, guard.distracted ? 0 : 0.87, false, guard.distracted ? elapsed : 0, {
+    idleTime: elapsed,
+  });
+  u.cone.visible = !!story && !guard.distracted;
+  u.cone.position.set(guard.x, 0.086, -20.7);
+  u.cone.rotation.z = guard.direction > 0 ? 0 : Math.PI;
+  u.cone.material.color.setHex(guard.alert > 0.1 ? 0xff3552 : 0xffc437);
+  u.silhouette.visible = story?.id === 62 && stage === 2;
+  u.showProp(story && stage === 0 ? story.id - 61 : -1);
+  if (story && stage === 0) {
+    u.prop.position.set(roomX(story.source) - 1.23, 1.55 + Math.sin(elapsed * 3) * 0.13, -29.9);
+    u.prop.rotation.set(0, Math.sin(elapsed * 1.8) * 0.6, 0);
+  }
+  if (!story || !inWing) return;
+  if (status) {
+    const label = guard.distracted
+      ? 'Pike distracted · ' + Math.ceil(guard.distracted) + 's'
+      : guard.alert > 0.05
+        ? 'Spotted! Find cover'
+        : p.z < -22.65
+          ? 'Hidden from Pike'
+          : planeLure > 0
+            ? 'Plane · ' + Math.ceil(planeLure) + 's'
+            : 'Pike on patrol';
+    const text = status.querySelector('span')!;
+    if (text.textContent !== label) text.textContent = label;
+    status.querySelector('i')!.style.transform = 'scaleX(' + guard.alert + ')';
+  }
+  if (caught) {
+    stopInput();
+    guard = newPatrol();
+    guard.grace = 4;
+    player.position.set(20.65, 4.34, -20);
+    player.velocityY = 0;
+    player.grounded = true;
+    player.cameraYaw = 0;
+    playerGroup.position.copy(p);
+    updateCamera(0, true);
+    directionTimer = 0;
+    updateSave();
+    sound(400, 0.45, 'triangle', 90);
+    notify('Pike caught you! Progress kept. Sneak or toss a plane.');
+  }
+}
+
 function animate(timestamp?: number) {
   requestAnimationFrame(animate);
   timer.update(timestamp);
   if (document.hidden) return;
-  const raw = timer.getDelta();
+  const raw = Math.max(0, timer.getDelta());
   const frozen = pauseOpen || !!overlayModal;
   if (frozen && !redraw) return;
   menuTime += raw;
   if (menuOpen && !redraw && menuTime < 1 / 30) return;
   const dt = Math.min(menuOpen ? menuTime : raw, 0.1);
   menuTime = 0;
-  if (!menuOpen && !frozen && !redraw && budget.sample(raw)) resizeBuffer();
+  if (!movie && !menuOpen && !frozen && !redraw && budget.sample(raw)) resizeBuffer();
   redraw = false;
   const elapsed = performance.now() / 1000;
-  if (menuOpen) {
+  if (movie) {
+    movie.draw(Math.min(raw, 0.25));
+  } else if (menuOpen) {
     world.clouds.rotation.y += dt * 0.012;
     pose(playerGroup, 0, 0, false, Math.sin(elapsed * 1.6) > 0.65 ? elapsed * 0.32 : 0, { idleTime: elapsed });
   } else if (!pauseOpen && !overlayModal) {
@@ -2126,6 +2379,7 @@ function animate(timestamp?: number) {
       updateNpcs(step, elapsed);
       left -= step;
     }
+    updateDuty(dt, elapsed);
     updateWorldLife(dt, elapsed);
     updatePlanes(dt);
     updateTokens(elapsed);
@@ -2152,9 +2406,7 @@ function animate(timestamp?: number) {
 }
 
 pin(
-  missions.find(
-    (m) => m.id === save.pinned && !save.completed.includes(m.id) && m.requiredLevel <= currentLevel(),
-  ) ?? nextMission(),
+  missions.find((m) => m.id === save.pinned && !save.completed.includes(m.id) && canStart(m)) ?? nextMission(),
   true,
 );
 player.position.y = floorHeight(player.position);
@@ -2169,7 +2421,7 @@ document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
     stopInput();
     updateSave();
-    if (!menuOpen && !pauseOpen) {
+    if (!menuOpen && !pauseOpen && !movie) {
       closeModal();
       renderPause();
     }

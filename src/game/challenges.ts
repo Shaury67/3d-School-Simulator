@@ -1,7 +1,10 @@
+import { episode } from './bell';
 import type { Mission } from './progression';
 import { isShot, isRace } from './activities';
 
 export function activity(m: Mission) {
+  const story = episode(m.id);
+  if (story) return story.game;
   if (isShot(m.id)) return 'flick';
   if (isRace(m.id)) return 'race';
   if (m.kind === 'reach') return 'sneak';
@@ -189,18 +192,21 @@ export const questions: Record<number, Card[]> = {
 };
 
 const words: Record<number, [string, string]> = {
+  66: ['ENCORE', 'What the crowd shouts for another song'],
   4: ['PIZZA', 'Free slices for everyone!'],
   28: ['SNOW', 'Flakes in the forecast'],
   57: ['RECESS', 'The best part of school'],
   59: ['ROBOT', 'A dancer made of metal'],
 };
 const jobs: Record<number, [string, string, string, string]> = {
+  62: ['Load reel', 'Thread film', 'Switch on', 'Press play'],
   7: ['Set ball', 'Step back', 'Run up', 'Kick'],
   21: ['Fold wings', 'Grab planes', 'Aim high', 'Release'],
   22: ['Big tray', 'Dinner plate', 'Saucer', 'Cup'],
   47: ['Tie flag', 'Pull rope', 'Secure rope', 'Salute'],
 };
 const decks: Record<number, string[]> = {
+  63: ['🐰', '👻', '🎩', '🕶️'],
   3: ['📚', '📓', '📖', '✏️'],
   14: ['🥸', '👓', '🎩', '🤓'],
   17: ['🔖', '📘', '📕', '📗'],
@@ -257,7 +263,31 @@ export function mountChallenge(root: HTMLElement, m: Mission, easy: boolean, ton
     if (!dead && !busy && button && !button.disabled) tap(Number(button.dataset.piece));
   };
 
-  if (mode === 'lock') {
+  if (mode === 'deduce') {
+    const times = ['8:05', '8:10', '8:15', '8:20', '8:25', '8:30'];
+    const answer = 2;
+    const earlier = 1 + random(2);
+    clue.textContent =
+      'Pike signed in at ' +
+      times[answer - earlier] +
+      '. The clock froze ' +
+      earlier * 5 +
+      ' minutes later. Which clock has the bell?';
+    const buttons = grid(
+      3,
+      times.map((t) => '◷ ' + t),
+    );
+    say('Repair log · Each clock is five minutes apart');
+    tap = (i) => {
+      if (i === answer) {
+        buttons[i]!.classList.add('lit');
+        win();
+      } else {
+        buttons[i]!.disabled = true;
+        say(i < answer ? 'Too early. Check the next clocks.' : 'Too late. Count back a few minutes.', true);
+      }
+    };
+  } else if (mode === 'lock') {
     const icons = ['★', '●', '◆', '▲', '♥'];
     const count = m.id === 2 ? 3 : m.id === 50 ? 5 : 4;
     const linked = m.id !== 2;

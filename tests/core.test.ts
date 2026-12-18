@@ -14,10 +14,10 @@ function memoryStorage(start?: string) {
 }
 
 describe('progression and offline save data', () => {
-  it('ships 60 distinctly named, numbered activities', () => {
-    expect(missions).toHaveLength(60);
-    expect(new Set(missions.map(({ id }) => id)).size).toBe(60);
-    expect(new Set(missions.map(({ title }) => title)).size).toBe(60);
+  it('ships 66 distinctly named, numbered activities', () => {
+    expect(missions).toHaveLength(66);
+    expect(new Set(missions.map(({ id }) => id)).size).toBe(66);
+    expect(new Set(missions.map(({ title }) => title)).size).toBe(66);
     expect(new Set(missions.map(({ category }) => category))).toEqual(
       new Set(['story', 'side', 'daily', 'rival', 'prank', 'competition', 'chase', 'secret']),
     );

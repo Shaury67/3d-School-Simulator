@@ -7,7 +7,7 @@ describe('school activities', () => {
   it('keeps original IDs stable and unlocks the electives without a progression gap', () => {
     expect(missions.every((m, i) => m.id === i + 1)).toBe(true);
     expect(missions[49]!.target).toBe('Secret Room');
-    expect(campaign.filter((m) => m.id > 50 && m.requiredLevel === 1)).toHaveLength(3);
+    expect(campaign.filter((m) => m.id > 50 && m.id <= 60 && m.requiredLevel === 1)).toHaveLength(3);
     let xp = 0;
     for (const m of campaign) {
       expect(levelFromXp(xp)).toBeGreaterThanOrEqual(m.requiredLevel);
@@ -15,7 +15,7 @@ describe('school activities', () => {
     }
   });
   it('has distinct quizzes with plausible alternative answers and retry hints', () => {
-    expect(new Set(missions.map(activity)).size).toBe(12);
+    expect(new Set(missions.map(activity)).size).toBe(13);
     for (const m of missions.filter((m) => activity(m) === 'quiz')) {
       const cards = questions[m.id]!;
       expect(cards.length, m.title).toBeGreaterThanOrEqual(3);

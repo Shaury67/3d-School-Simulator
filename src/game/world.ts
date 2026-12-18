@@ -1,3 +1,5 @@
+import { upstairs, upstairsY } from './bell';
+import { createUpper } from './upper';
 import * as T from 'three';
 import { Shapes } from './geometry';
 export { createStudent } from './student';
@@ -76,7 +78,7 @@ function makeChalkboard(scene: T.Scene, roomIndex: number, x: number, y: number,
 }
 
 function sign(
-  scene: T.Scene,
+  scene: T.Object3D,
   title: string,
   x: number,
   y: number,
@@ -389,8 +391,8 @@ export function createSchoolWorld() {
     if (i !== 2) wall(x, -34, 9.5, 0.36, 4.25, cream);
     else for (const side of [-1, 1]) wall(side * 3.5, -34, 2.5, 0.36, 4.25, cream);
     wall(x - 4.75, -28.4, 0.31, 11.2, 4.25, cream);
-    box(x, 4.53, -28.4, 9.5, 0.55, 11.6, color);
-    solid(x, -28.4, 9.5, 11.6, 4.82, 4.24);
+    box(x, 4.28, -28.4, 9.5, 0.072, 11.6, color);
+    solid(x, -28.4, 9.5, 11.6, 4.34, 4.24);
     if (i === 2) sign(scene, 'NORTH WING', 0, 3.65, -33.74, 5.8, 1.1, '#6637a5');
     else {
       box(x, 2.26, -33.76, 6.5, 2.44, 0.15, green);
@@ -445,14 +447,39 @@ export function createSchoolWorld() {
     box(x, 3.23, -13.5, 0.24, 0.16, 10.82, cream, 0, 0.397);
   }
   wall(20.65, -18.38, 3.6, 0.23, 3.65, brick);
-  box(20, 4.1, -20.73, 9.5, 0.48, 4.65, cream);
-  solid(20, -20.73, 9.5, 4.65, 4.34, 3.85);
-  // Upper-floor guard railings beside the stair opening so players can't walk off the ledge.
-  wall(17.1, -18.52, 2.75, 0.22, 1.35, cream, 4.27);
-  wall(23.58, -18.52, 1.75, 0.22, 1.35, cream, 4.27);
-  for (const x of [15.38, 24.64]) wall(x, -26.24, 0.32, 15.8, 4, cream, 4.27);
-  wall(20, -34, 9.5, 0.5, 4, brick, 4.27);
-  sign(scene, 'Study Hall', 20, 6.7, -33.7, 5, 1.35);
+  const upper = createUpper(scene, blockers, landmarks, sign);
+  // Second-storey masonry, copper coping, window surrounds and festival pennants.
+  box(0, 9.38, -26.4, 50.95, 0.49, 17.58, trim);
+  box(0, 9.72, -26.4, 50.6, 0.19, 17.4, 0x45748c);
+  box(0, 7.1, -34.41, 50.36, 4.18, 0.48, brick);
+  for (const side of [-1, 1]) {
+    box(24.96 * side, 7.05, -26.28, 0.54, 4.25, 16.7, brick);
+    box(25.12 * side, 5.11, -26.28, 0.53, 0.32, 16.7, cream);
+    for (let j = 0; j < 4; j++) {
+      const z = -20.18 - 3.88 * j;
+      box(25.26 * side, 7.2, z, 0.18, 2.93, 2.85, cream);
+      box(25.39 * side, 7.21, z, 0.15, 2.58, 2.52, 0x3875aa);
+      box(25.48 * side, 7.21, z, 0.12, 2.58, 0.12, white);
+      box(25.48 * side, 7.4, z, 0.12, 0.12, 2.52, white);
+    }
+    box(10.4 * side, 2, -14.8, 0.32, 4.34, 0.61, cream);
+    for (let j = 0; j < 4; j++) {
+      const x = (7.5 + j * 3.81) * side;
+      if (side === 1 && j >= 3) continue;
+      box(x, 5.9, -14.66, 2.62, 0.36, 0.53, 0x743947);
+      for (let k = -2; k <= 2; k++) {
+        oval(x + k * 0.46, 6.17, -14.65, 0.38, 0.24, 0.32, 0x248665);
+        oval(x + k * 0.46, 6.34, -14.44, 0.15, 0.15, 0.14, k % 2 ? 0xffc644 : 0xff6287);
+      }
+    }
+  }
+  sign(scene, '2F  •  BELL CLUB', 20.65, 6.09, -14.91, 4.85, 1.08, '#873451');
+  for (let i = -8; i <= 8; i++) {
+    const h = 8.16 + i * i * 0.014;
+    box(i * 1.12, h, -13.12, 1.16, 0.044, 0.048, trim, i * 0.025);
+    const c = [0xffc740, 0x2bc8bf, 0xff496e][(i + 9) % 3]!;
+    box(i * 1.12, h - 0.43, -13.12, 0.62, 0.62, 0.09, c, 0.785);
+  }
   mark('Upper Corridor', 20.6, -21, 'building', 4.34);
   mark('Staircase', 20.6, -18.6, 'activity', 4.34);
   mark('Main Entrance', 0, -8);
@@ -809,6 +836,7 @@ export function createSchoolWorld() {
     57: ['EXTRA RECESS!', 0, 2.68, -73.62, 7.5, 2.24, '#de6447'],
   };
   const showReward = (id: number) => {
+    if (id === 66) upper.restored.visible = true;
     const reward = rewardSigns[id];
     if (reward) sign(scene, ...reward);
     if (id === 5 || id === 34) waterRings.scale.set(1.16, 1.5, 1.16);
@@ -858,6 +886,7 @@ export function createSchoolWorld() {
 
   return {
     scene,
+    upper,
     showReward,
     landmarks,
     blockers,
@@ -884,7 +913,7 @@ export function createSchoolWorld() {
 
 export function floorHeight(p: T.Vector3) {
   if (p.x >= 18.82 && p.x <= 22.48 && p.z <= -8.5 && p.z >= -18.5) return 0.15 + (4.19 * (-p.z - 8.5)) / 10;
-  if (p.y > 2.8 && p.x >= 15.2 && p.x <= 24.85 && p.z <= -18.48 && p.z >= -34) return p.z < -22.5 ? 4.805 : 4.34;
+  if (upstairs(p.x, p.y, p.z)) return upstairsY;
   if (p.x < -26.5 && p.x > -41.5 && p.z > 4.3 && p.z < 11.75) return 0.21;
   return 0.15;
 }
